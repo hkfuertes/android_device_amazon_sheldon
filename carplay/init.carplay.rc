@@ -1,7 +1,12 @@
 # CarPlay (sheldon as the iPhone). Off by default: it takes the only USB port away from adb.
 #   adb tcpip 5555; adb connect <ip>; adb shell setprop persist.vendor.carplay.enable 1
 # Logs: adb logcat -s catplay_android (logwrapper tag)
-on property:persist.vendor.carplay.enable=1
+# Check the MTK HDMI switch before taking USB, at boot or on manual enable.
+# Only an explicit 0 permits CarPlay. Keep the saved preference for the next boot.
+on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1
+    exec u:r:su:s0 root root -- /system/bin/sh -c "if grep -qx 0 /sys/class/switch/hdmi/state; then setprop vendor.carplay.active 1; else log -t CarPlay 'HDMI active or unknown; keeping normal USB'; fi"
+
+on property:vendor.carplay.active=1
     insmod /vendor/lib/modules/iap2_char.ko
     insmod /vendor/lib/modules/iap2_usb_bulk.ko
     insmod /vendor/lib/modules/iap2_scan.ko
@@ -13,29 +18,25 @@ on property:persist.vendor.carplay.enable=1
     # the car's NCM link is IPv6 link-local only
     write /proc/sys/net/ipv6/conf/default/disable_ipv6 0
     mkdir /data/vendor/carplay 0700 root root
-    # USB adb off, otherwise init + adbd retry binding g1 to the UDC every second (EBUSY loop)
-    setprop sys.usb.config none
-
-# daemon only once Android is up (wm/scrcpy need system_server); also fires when enabled at runtime
-on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1
     # Android policy routing has no "lookup main" rule, so connecting to the car's fe80::%usb0 gave
     # ENETUNREACH. Send usb0-bound traffic to main (where the kernel puts the link-local route).
     # ponytail: assumes the car NCM iface is usb0 (seen on the LG unit); add usb1 if another car differs
-    # Added here, not at enable: on boot persist props fire before netd, which flushes ip rules on start.
     exec u:r:su:s0 root root -- /system/bin/ip -6 rule del oif usb0 lookup main pref 5000
     exec u:r:su:s0 root root -- /system/bin/ip -6 rule add oif usb0 lookup main pref 5000
-    start vendor.catplay
+    setprop sys.usb.config none
 
-# also catches boot (persist.sys.usb.config=adb) with CarPlay left enabled
-on property:sys.usb.config=adb && property:persist.vendor.carplay.enable=1
+# Keep the USB port free for g_iphone only while CarPlay owns it.
+on property:sys.usb.config=adb && property:vendor.carplay.active=1
     setprop sys.usb.config none
 
 # runs after the stock "sys.usb.config=none" action (which stops adbd): without ep0, adbd is TCP only
-on property:sys.usb.config=none && property:persist.vendor.carplay.enable=1
+on property:sys.usb.config=none && property:vendor.carplay.active=1
     umount /dev/usb-ffs/adb
     start adbd
+    start vendor.catplay
 
-on property:persist.vendor.carplay.enable=0
+on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.active=1
+    setprop vendor.carplay.active 0
     stop vendor.catplay
     exec u:r:su:s0 root root -- /system/bin/ip -6 rule del oif usb0 lookup main pref 5000
     write /sys/class/iphone/remove default

@@ -16,5 +16,5 @@ tokio = { version = "1.48.0", features = ["rt", "net", "io-util", "macros", "tim
 log = "0.4.28"
 libc = "0.2.183"
 bytes = "1.10.1"
-# catplay_hap (default features) needs OpenSSL; build it from source for the musl target
+# Android does not expose a public OpenSSL ABI.
 openssl = { version = "0.10.75", features = ["vendored"] }

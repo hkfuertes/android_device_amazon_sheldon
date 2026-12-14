@@ -1,18 +1,16 @@
 #!/bin/bash
-# Builds carplay/prebuilt/catplay_android (static armv7 musl) inside the catplay-builder image:
-#   docker build -t catplay-builder carplay/catplay_android
-#   docker run --rm -v /mnt/DATA:/mnt/DATA catplay-builder /mnt/DATA/projects/android_device_amazon_sheldon/carplay/build-daemon.sh
+# Builds carplay/prebuilt/catplay_android (ARMv7, Android 13 / Bionic):
+#   docker build -t catplay-bionic carplay/catplay_android
+#   docker run --rm -v /mnt/DATA:/mnt/DATA -v /mnt/DATA/los-build/cargo:/cargo catplay-bionic "$PWD/carplay/build-daemon.sh"
 # catplay is pinned to the same commit the g_iphone kernel modules were imported from.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-CATPLAY_REV=bc6edae
-SRC=${CATPLAY_SRC:-/mnt/DATA/los-build/catplay-src}
-TARGET=armv7-unknown-linux-musleabihf
-# catplay_audio forces opus2/dynamic, and libopus_sys checks musl with cfg!() in build.rs (= host): force static
-export LIBOPUS_STATIC=1
+CATPLAY_REV=bc6edae49554f2d0160b18ed18fc7b7376353115
+SRC=${CATPLAY_SRC:-/mnt/DATA/los-build/catplay-bionic-src}
+TARGET=armv7-linux-androideabi
 
 [ -d "$SRC/.git" ] || git clone -q https://github.com/catplay-labs/catplay "$SRC"
-git -C "$SRC" fetch -q origin "$CATPLAY_REV" 2>/dev/null || true
+git -C "$SRC" cat-file -e "$CATPLAY_REV" 2>/dev/null || git -C "$SRC" fetch -q origin "$CATPLAY_REV"
 git -C "$SRC" checkout -q -f "$CATPLAY_REV"
 
 for p in "$HERE"/catplay_android/patches/*.patch; do git -C "$SRC" apply "$p"; done
@@ -33,5 +31,7 @@ grep -q '"catplay_android"' "$SRC/Cargo.toml" || sed -i 's|^members = \[|members
 cd "$SRC"
 cargo build --release --target $TARGET -p catplay_android
 mkdir -p "$HERE/prebuilt"
-arm-linux-musleabihf-strip -o "$HERE/prebuilt/catplay_android" target/$TARGET/release/catplay_android
-file "$HERE/prebuilt/catplay_android" 2>/dev/null || ls -la "$HERE/prebuilt/catplay_android"
+bin=target/$TARGET/release/catplay_android
+llvm-readelf -l "$bin" | grep -F "Requesting program interpreter: /system/bin/linker]"
+llvm-readelf -d "$bin" | grep NEEDED
+llvm-strip -o "$HERE/prebuilt/catplay_android" "$bin"

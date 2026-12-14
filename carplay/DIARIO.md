@@ -252,3 +252,26 @@ Sin probar en dispositivo.
 - La regla en boot_completed tampoco sobrevivió el reboot. Ahora la pone el daemon (patch 0002) en configure_for_carplay, cuando la interfaz NCM del coche ya existe (vale para usb0/usb1). La del rc se queda como respaldo.
 - `pm disable` falla desde shell/root (PMS solo permite DISABLED_USER): carplay-check.sh usa `pm disable-user --user 0`. La regla usb0 en el check pasa a INFO (sin coche no hay usb0).
 - Zip sheldon_phone sha256 3c801ca6...7682. Sin probar.
+
+## 2026-12-14 — v2: daemon con Bionic
+- `lineage-20.0-carplay-v2` parte de `24b0830`. Se mantienen Android 13, `lineage_sheldon_phone`, CatPlay `bc6edae` y scrcpy para aislar el cambio de ABI.
+- Compilado con NDK r28c, API 33, `armv7-linux-androideabi`. ELF32 ARM, intérprete `/system/bin/linker`; solo necesita `libc.so`, `libm.so` y `libdl.so`. Instrucciones en `build-daemon.sh`.
+- Parche 0003: sockets, mDNS, memoria compartida y detección ARM en Bionic. Solo PCM (48 kHz estéreo y 24 kHz mono); no compilamos códecs opcionales.
+- Build completa `lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip` (593693996 bytes, 01:57:16). SHA256 `375248ab9cc9b9d63be13feb3b6d190d408aefa44365c2a35fab806c16cdae09`. Verificados daemon y `carplay.rc` en el árbol de salida, `zygote32` y densidad 320.
+- Pendiente: probar en el stick y medir FPS de captura frente a entrega antes de sustituir scrcpy.
+
+## 2026-12-14 — selección por HDMI al arrancar
+- `init.carplay.rc` consulta el switch MTK al completar el arranque y al activar CarPlay. Solo `0` permite tomar el USB; con TV, dummy EDID o error de lectura se conserva el USB normal. Sin cambios en DTS ni GPIO. No se vigila el hotplug durante la sesión.
+- Prueba local del condicional con estados simulados: solo `0` activa CarPlay. Pendiente comprobar dos arranques reales con `persist.vendor.carplay.enable=1`, con dummy y sin él. Con dummy conectado desde antes del encendido, comprobar desde un shell del stick:
+
+```sh
+test "$(cat /sys/class/switch/hdmi/state)" = 1 && test "$(getprop vendor.carplay.active)" != 1 && test "$(getprop init.svc.vendor.catplay)" != running
+```
+
+## Banco de vídeo por ADB (sin coche)
+Con CatPlay parado, `--stream` usa el perfil LG 800×480 a un máximo de 60 fps. Durante 30 s pasa el H.264 Annex B de la misma cola de captura a stdout. Usar `adb shell -T` para separar stderr (logs y FPS) y mover la interfaz durante la prueba: una pantalla estática genera pocos frames. No prueba USB iAP2, AirPlay, audio ni la pantalla táctil. Aplica los cambios temporales de pantalla de la sesión real, incluido apagar HDMI; dejar que termine para que los restablezca.
+
+```sh
+adb shell -T catplay_android --stream | tee /tmp/sheldon.h264 | ffplay -loglevel error -autoexit -flags low_delay -probesize 32 -f h264 -i -
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /tmp/sheldon.h264)" = h264,800,480
+```

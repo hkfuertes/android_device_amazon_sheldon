@@ -13,7 +13,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, BufRead, BufReader, Read, Write},
     os::{
-        linux::net::SocketAddrExt,
+        android::net::SocketAddrExt,
         unix::{
             net::{SocketAddr, UnixStream},
             process::CommandExt,
@@ -57,6 +57,14 @@ const UHID_PRODUCT: u32 = 0xca7a;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    // Before the logger and USB setup: stdout is exclusively an Annex-B stream.
+    if std::env::args().nth(1).as_deref() == Some("--stream") {
+        if let Err(e) = stream().await {
+            eprintln!("stream: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::var_os("CATPLAY_NAME").is_none() {
         unsafe { std::env::set_var("CATPLAY_NAME", prop("persist.vendor.carplay.name", "Fire TV Stick")) };
     }
@@ -160,16 +168,8 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     let mic_in = mic.as_ref().map(|m| m.stdin.clone());
     let mut audio = open_audio(&*tx, false, &sink, &audio_on, None).await;
 
-    let (_android, mut video_sock, mut audio_sock, first_config) = tokio::task::spawn_blocking(move || capture(w, h, fps)).await??;
-
-    let (vtx, mut vrx) = mpsc::channel::<Packet>(8);
-    thread::spawn(move || {
-        while let Ok(p) = read_packet(&mut video_sock) {
-            if vtx.blocking_send(p).is_err() {
-                break;
-            }
-        }
-    });
+    let (_android, video_sock, mut audio_sock, first_config) = tokio::task::spawn_blocking(move || capture(w, h, fps)).await??;
+    let mut vrx = video_packets(video_sock);
     thread::spawn(move || {
         let mut pcm = Vec::new();
         let mut meter = Meter::new("to car");
@@ -506,7 +506,7 @@ impl Android {
         if !encoder.is_empty() {
             cmd.arg(format!("video_encoder={encoder}"));
         }
-        let scrcpy = cmd.spawn()?;
+        let scrcpy = cmd.stdout(io::stderr()).spawn()?;
         screen(false);
         Ok(Self { scrcpy })
     }
@@ -570,14 +570,14 @@ fn screen(on: bool) {
     cmd.env("CLASSPATH", MIC_JAR)
         .args(["/", "com.amazon.sheldon.carplay.Screen", if on { "on" } else { "off" }]);
     as_shell(&mut cmd);
-    match cmd.status() {
+    match cmd.stdout(io::stderr()).status() {
         Ok(s) if s.success() => info!("HDMI panel {}", if on { "on" } else { "off" }),
         r => warn!("screen {on}: {r:?}"),
     }
 }
 
 fn sh(args: &[&str]) {
-    match Command::new(args[0]).args(&args[1..]).status() {
+    match Command::new(args[0]).args(&args[1..]).stdout(io::stderr()).status() {
         Ok(s) if s.success() => {}
         r => warn!("{args:?}: {r:?}"),
     }
@@ -663,6 +663,47 @@ fn prop(name: &str, default: &str) -> String {
         Ok(v) if !v.is_empty() => v,
         _ => default.to_string(),
     }
+}
+
+fn video_packets(mut socket: UnixStream) -> mpsc::Receiver<Packet> {
+    let (tx, rx) = mpsc::channel(8);
+    thread::spawn(move || {
+        while let Ok(packet) = read_packet(&mut socket) {
+            if tx.blocking_send(packet).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// LG display profile, without USB or AirPlay. adb shell -T keeps diagnostics on stderr.
+async fn stream() -> Res<()> {
+    if prop("init.svc.vendor.catplay", "") == "running" {
+        return Err("disable CarPlay before streaming".into());
+    }
+    let (_android, video, mut audio, config) = capture(800, 480, 60)?;
+    thread::spawn(move || io::copy(&mut audio, &mut io::sink()));
+    let mut packets = video_packets(video);
+    let mut out = io::stdout().lock();
+    out.write_all(&config.data)?;
+    let start = tokio::time::Instant::now();
+    let end = start + Duration::from_secs(30);
+    let mut frames = 0;
+    let mut keys = 0;
+    while tokio::time::Instant::now() < end {
+        let Ok(packet) = tokio::time::timeout_at(end, packets.recv()).await else { break };
+        let p = packet.ok_or("video capture stopped early")?;
+        out.write_all(&p.data)?;
+        out.flush()?;
+        frames += u32::from(!p.config);
+        keys += u32::from(p.key);
+    }
+    eprintln!("800x480: {frames} frames, {keys} keyframes, {:.1} fps", frames as f32 / start.elapsed().as_secs_f32());
+    if keys == 0 {
+        return Err("no H.264 keyframe".into());
+    }
+    Ok(())
 }
 
 /// Everything except the car: uhid touchscreen + scrcpy capture at WxH. Safe to run from `adb shell`

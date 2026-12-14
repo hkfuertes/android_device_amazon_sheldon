@@ -256,4 +256,9 @@ PRODUCT_PACKAGES += \
     libcompiler_rt-v29
 
 # Inherit the proprietary files
-$(call inherit-product, vendor/amazon/sheldon/sheldon-vendor.mk)
+# Include directly so the vendor copy list can be filtered before product inheritance.
+include vendor/amazon/sheldon/sheldon-vendor.mk
+ifeq ($(TARGET_PRODUCT),lineage_sheldon_phone)
+# Fire OS remote submix blocks playback after ~4 writes. Use the packaged AOSP HAL.
+PRODUCT_COPY_FILES := $(filter-out %/audio.r_submix.mt8695.so,$(PRODUCT_COPY_FILES))
+endif

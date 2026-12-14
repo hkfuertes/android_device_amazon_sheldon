@@ -1,11 +1,10 @@
 //! catplay_android: sheldon (Android 13) plays the iPhone towards a wired-CarPlay car.
 //!
 //! USB/iAP2/AirPlay-TX: catplay (g_iphone kernel gadget + catplay_carplay_tx_gadget).
-//! Screen + audio capture: scrcpy-server (Apache-2.0) run as shell via app_process, which already does
-//!   SurfaceFlinger mirror -> MediaCodec HW H.264 and REMOTE_SUBMIX PCM. We read its local sockets.
+//! LG video: PowerVR → YV12 → MTK AVC. scrcpy-server provides REMOTE_SUBMIX audio and fallback video.
 //! Car touch/knob/buttons: the car's own HID descriptors are replayed through /dev/uhid, so the kernel
 //!   (hid-generic) + Android InputReader handle them like a real USB HID device.
-//! ponytail: no car->Android microphone (Siri/calls) yet; needs a virtual mic in the audio HAL.
+//! Car microphone: CarplayMic receives mono PCM while Android apps record.
 
 use std::{
     collections::HashMap,
@@ -14,6 +13,8 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::{
         android::net::SocketAddrExt,
+        fd::OwnedFd,
+        unix::fs::OpenOptionsExt,
         unix::{
             net::{SocketAddr, UnixStream},
             process::CommandExt,
@@ -167,13 +168,16 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     };
     let mic_in = mic.as_ref().map(|m| m.stdin.clone());
     let mut audio = open_audio(&*tx, false, &sink, &audio_on, None).await;
+    let mut retry_audio = tokio::time::interval(Duration::from_secs(3));
+    retry_audio.tick().await;
 
-    let (_android, video_sock, mut audio_sock, first_config) = tokio::task::spawn_blocking(move || capture(w, h, fps)).await??;
+    let (mut android, video_sock, mut audio_sock, first_config) = tokio::task::spawn_blocking(move || capture(w, h, fps)).await??;
     let mut vrx = video_packets(video_sock);
-    thread::spawn(move || {
+    let mut audio_worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let mut pcm = Vec::new();
         let mut meter = Meter::new("to car");
-        while let Ok(p) = read_packet(&mut audio_sock) {
+        loop {
+            let p = read_packet(&mut audio_sock)?;
             if p.config || !audio_flag.load(Ordering::Relaxed) {
                 continue;
             }
@@ -215,6 +219,11 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
 
         tokio::select! {
             err = &mut closed => return Err(format!("car closed the session: {err}").into()),
+            result = &mut audio_worker => return Err(format!("audio capture stopped: {result:?}").into()),
+            _ = retry_audio.tick(), if audio.is_none() => {
+                let rec = voice.load(Ordering::Relaxed);
+                audio = open_audio(&*tx, rec, &sink, &audio_on, if rec { mic_in.clone() } else { None }).await;
+            }
             Some(rec) = rec_rx.recv() => {
                 info!("Android {} recording: main audio -> {}", if rec { "started" } else { "stopped" }, if rec { "telephony (car mic on)" } else { "media" });
                 drop(audio.take());
@@ -247,7 +256,10 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                         }
                     }
                     CarCommand::ForceKeyFrame(_) => {
-                        need_key = true; // scrcpy emits an IDR every second (i-frame-interval=1)
+                        need_key = true;
+                        if let Some(stdin) = android.gpu.as_mut().and_then(|gpu| gpu.stdin.as_mut()) {
+                            stdin.write_all(b"K")?;
+                        }
                         cmd.respond_ok();
                     }
                     // ponytail: duck without the ramp
@@ -264,7 +276,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                         cmd.respond_ok();
                     }
                     CarCommand::RequestSiri(r) => {
-                        // the car's voice button opens the Android assistant (no car mic yet, see DIARIO)
+                        // The car's voice button opens the Android assistant.
                         if r.siri_action == SiriAction::ButtonUp {
                             thread::spawn(|| sh(&["input", "keyevent", "KEYCODE_VOICE_ASSIST"]));
                         }
@@ -277,7 +289,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                 }
             }
             pkt = vrx.recv() => {
-                let p = pkt.ok_or("scrcpy video stream ended")?;
+                let p = pkt.ok_or("video stream ended")?;
                 if p.config {
                     sps_pps = p.data;
                     continue;
@@ -337,7 +349,7 @@ async fn open_audio(
     let player = mic_in.map(|stdin| Box::new(MicPlayer { stdin, source: None, run: Default::default() }) as _);
     tx.setup_audio(Duration::from_millis(32), StreamType::MainAudio, format, kind, player, recorder)
         .await
-        .inspect_err(|e| warn!("audio SETUP {kind:?} failed: {e}"))
+        .inspect_err(|e| error!("audio SETUP {kind:?} failed: {e}"))
         .ok()
 }
 
@@ -465,6 +477,7 @@ impl AudioRecorder for Recorder {
 /// Android side: display sized like the car, scrcpy-server running as shell.
 struct Android {
     scrcpy: Child,
+    gpu: Option<Child>,
 }
 
 impl Android {
@@ -488,7 +501,7 @@ impl Android {
             "log_level=info",
             "tunnel_forward=true",
             "control=false",
-            "video_codec=h264",
+            if encoder == "gpu" { "video=false" } else { "video_codec=h264" },
             "audio_codec=raw",
             &format!("max_size={}", w.max(h)),
             &format!("max_fps={fps}"),
@@ -503,15 +516,26 @@ impl Android {
             "cleanup=false", // the cleanup helper would unlink /data/local/tmp/scrcpy-server.jar
         ]);
         as_shell(&mut cmd);
-        if !encoder.is_empty() {
+        if !encoder.is_empty() && encoder != "gpu" {
             cmd.arg(format!("video_encoder={encoder}"));
         }
         let scrcpy = cmd.stdout(io::stderr()).spawn()?;
         screen(false);
-        Ok(Self { scrcpy })
+        Ok(Self { scrcpy, gpu: None })
     }
 
-    /// scrcpy accepts video first, then audio, on the same abstract socket.
+    fn gpu_video(&mut self) -> io::Result<UnixStream> {
+        let (reader, writer) = UnixStream::pair()?;
+        let mut cmd = Command::new("/system/bin/app_process");
+        let jar = std::env::var("CATPLAY_CAPTURE_JAR").unwrap_or("/system/framework/CarplayCapture.jar".into());
+        let lib = std::env::var("CATPLAY_CAPTURE_LIB").unwrap_or("/system/lib/libcarplay_gpu.so".into());
+        cmd.env("CLASSPATH", jar).args(["/", "Grab", &lib, &prop("persist.vendor.carplay.bitrate", "8000000")]);
+        as_shell(&mut cmd);
+        self.gpu = Some(cmd.stdin(Stdio::piped()).stdout(OwnedFd::from(writer)).spawn()?);
+        Ok(reader)
+    }
+
+    /// scrcpy accepts video (if enabled) first, then audio, on the same abstract socket.
     fn connect(&self) -> io::Result<UnixStream> {
         let addr = SocketAddr::from_abstract_name(format!("scrcpy_{SCRCPY_SCID}"))?;
         let mut last = io::Error::other("scrcpy did not listen");
@@ -528,6 +552,10 @@ impl Android {
 
 impl Drop for Android {
     fn drop(&mut self) {
+        if let Some(child) = self.gpu.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = self.scrcpy.kill();
         let _ = self.scrcpy.wait();
         screen(true);
@@ -559,8 +587,7 @@ fn night_mode(on: bool) {
     thread::spawn(move || sh(&["cmd", "uimode", "night", if on { "yes" } else { "no" }]));
 }
 
-/// HDMI panel off during the session: no TV is attached in the car, and composing that 1080p plane every
-/// frame is what caps the car stream at ~20 fps. persist.vendor.carplay.screen_off=0 keeps it on.
+/// Skip the unused HDMI composition in the car. persist.vendor.carplay.screen_off=0 keeps it on.
 /// ponytail: if the daemon dies mid-session the panel stays off until the next sleep/wake.
 fn screen(on: bool) {
     if prop("persist.vendor.carplay.screen_off", "1") != "1" {
@@ -583,29 +610,48 @@ fn sh(args: &[&str]) {
     }
 }
 
-const SW_ENCODER: &str = "c2.android.avc.encoder";
+const SW_ENCODER: &str = "OMX.google.h264.encoder";
 
-/// Starts scrcpy and waits for the H.264 config (SPS/PPS). The configured encoder (default: scrcpy's pick,
-/// the MTK OMX HW one) gets 5 s; if it produces nothing, retry with the software encoder.
-/// Force one with persist.vendor.carplay.encoder (or CATPLAY_ENCODER).
+/// GPU capture is tuned for the LG display only. Keep the scrcpy path for other profiles,
+/// explicit OMX overrides, and devices without the GPU helper.
 fn capture(w: u32, h: u32, fps: u32) -> Res<(Android, UnixStream, UnixStream, Packet)> {
     let configured = std::env::var("CATPLAY_ENCODER").unwrap_or_else(|_| prop("persist.vendor.carplay.encoder", ""));
-    let encoders = if configured == SW_ENCODER { vec![SW_ENCODER] } else { vec![configured.as_str(), SW_ENCODER] };
+    let mut encoders = Vec::new();
+    if w == 800 && h == 480 && fps == 60 && configured.is_empty() {
+        encoders.push("gpu");
+    }
+    if configured == "gpu" && (w, h) != (800, 480) {
+        return Err("GPU capture requires 800x480".into());
+    }
+    encoders.push(configured.as_str());
+    if configured != SW_ENCODER {
+        encoders.push(SW_ENCODER);
+    }
     for enc in encoders {
-        let android = Android::start(w, h, fps, enc)?;
-        let mut video = android.connect()?;
-        let audio = android.connect()?;
-        video.set_read_timeout(Some(Duration::from_secs(5)))?;
-        match read_packet(&mut video) {
-            Ok(p) if p.config => {
-                video.set_read_timeout(None)?;
-                info!("H.264 encoder '{}' OK", if enc.is_empty() { "default" } else { enc });
-                return Ok((android, video, audio, p));
+        let mut android = Android::start(w, h, fps, enc)?;
+        let init = (|| -> Res<_> {
+            let mut video = if enc == "gpu" { android.gpu_video()? } else { android.connect()? };
+            // scrcpy needs both sockets before sending video. On GPU we can defer PCM
+            // until the first SPS/PPS, avoiding a queued ~0.8 s of audio at startup.
+            let audio = if enc == "gpu" { None } else { Some(android.connect()?) };
+            video.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let config = read_packet(&mut video)?;
+            if !config.config || config.data.is_empty() {
+                return Err("missing SPS/PPS".into());
             }
-            r => warn!("encoder '{enc}' gave no H.264 config ({:?})", r.err()),
+            video.set_read_timeout(None)?;
+            let audio = match audio { Some(s) => s, None => android.connect()? };
+            Ok((video, audio, config))
+        })();
+        match init {
+            Ok((video, audio, config)) => {
+                eprintln!("capture: video={enc:?}, audio=scrcpy PCM");
+                return Ok((android, video, audio, config));
+            }
+            Err(e) => eprintln!("capture {enc:?} failed: {e}"),
         }
     }
-    Err("no working H.264 encoder".into())
+    Err("no working capture backend".into())
 }
 
 struct Packet {
@@ -619,7 +665,11 @@ fn read_packet(s: &mut UnixStream) -> io::Result<Packet> {
     let mut hdr = [0u8; 12];
     s.read_exact(&mut hdr)?;
     let flags = u64::from_be_bytes(hdr[..8].try_into().unwrap());
-    let mut data = vec![0u8; u32::from_be_bytes(hdr[8..].try_into().unwrap()) as usize];
+    let len = u32::from_be_bytes(hdr[8..].try_into().unwrap()) as usize;
+    if len == 0 || len > 16 * 1024 * 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid capture packet length"));
+    }
+    let mut data = vec![0u8; len];
     s.read_exact(&mut data)?;
     Ok(Packet { config: flags & (1 << 62) != 0, key: flags & (1 << 61) != 0, data })
 }
@@ -682,24 +732,46 @@ async fn stream() -> Res<()> {
     if prop("init.svc.vendor.catplay", "") == "running" {
         return Err("disable CarPlay before streaming".into());
     }
+    // Optional sidecar: 48 kHz, stereo, signed little-endian PCM. Never overwrite an existing file.
+    let mut pcm = std::env::args().nth(2).map(|p| {
+        OpenOptions::new().write(true).create_new(true).mode(0o600).open(p)
+    }).transpose()?;
+    let timed = pcm.is_some();
     let (_android, video, mut audio, config) = capture(800, 480, 60)?;
-    thread::spawn(move || io::copy(&mut audio, &mut io::sink()));
+    let start = tokio::time::Instant::now();
+    let end = start + Duration::from_secs(30);
+    audio.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let audio_job = thread::spawn(move || -> io::Result<usize> {
+        let mut bytes = 0;
+        while tokio::time::Instant::now() < end {
+            let packet = read_packet(&mut audio)?;
+            if packet.config { continue; }
+            if let Some(file) = &mut pcm {
+                if bytes == 0 { eprintln!("pcm_us {}", start.elapsed().as_micros()); }
+                file.write_all(&packet.data)?;
+            }
+            bytes += packet.data.len();
+        }
+        Ok(bytes)
+    });
     let mut packets = video_packets(video);
     let mut out = io::stdout().lock();
     out.write_all(&config.data)?;
-    let start = tokio::time::Instant::now();
-    let end = start + Duration::from_secs(30);
     let mut frames = 0;
     let mut keys = 0;
     while tokio::time::Instant::now() < end {
         let Ok(packet) = tokio::time::timeout_at(end, packets.recv()).await else { break };
         let p = packet.ok_or("video capture stopped early")?;
+        if timed && !p.config { eprintln!("video_us {}", start.elapsed().as_micros()); }
         out.write_all(&p.data)?;
         out.flush()?;
         frames += u32::from(!p.config);
         keys += u32::from(p.key);
     }
     eprintln!("800x480: {frames} frames, {keys} keyframes, {:.1} fps", frames as f32 / start.elapsed().as_secs_f32());
+    let bytes = audio_job.join().map_err(|_| "audio worker panicked")??;
+    eprintln!("audio: {bytes} bytes, {:.3} s", bytes as f64 / 192000.0);
+    if bytes < 29 * 192000 { return Err("incomplete PCM capture".into()); }
     if keys == 0 {
         return Err("no H.264 keyframe".into());
     }
@@ -720,7 +792,7 @@ fn selftest(w: u32, h: u32) -> Res<()> {
     }
     info!("selftest: uhid touchscreen OK");
 
-    let (android, mut video, mut audio, first) = capture(w, h, 30)?;
+    let (android, mut video, mut audio, first) = capture(w, h, 60)?;
     info!("selftest: SPS/PPS {} bytes, starts {:02x?}", first.data.len(), &first.data[..first.data.len().min(8)]);
     let audio_pkts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let ap = audio_pkts.clone();
@@ -753,8 +825,9 @@ fn selftest(w: u32, h: u32) -> Res<()> {
         audio_pkts.load(Ordering::Relaxed)
     );
     drop(android);
+    if audio_pkts.load(Ordering::Relaxed) == 0 { return Err("no PCM audio".into()); }
     if config == 0 || keys == 0 {
-        return Err("no H.264 config/keyframe from scrcpy (static screen gives few frames, but config+IDR must arrive)".into());
+        return Err("no H.264 config/keyframe".into());
     }
     info!("selftest: PASS");
     Ok(())

@@ -258,10 +258,10 @@ Sin probar en dispositivo.
 - Compilado con NDK r28c, API 33, `armv7-linux-androideabi`. ELF32 ARM, intérprete `/system/bin/linker`; solo necesita `libc.so`, `libm.so` y `libdl.so`. Instrucciones en `build-daemon.sh`.
 - Parche 0003: sockets, mDNS, memoria compartida y detección ARM en Bionic. Solo PCM (48 kHz estéreo y 24 kHz mono); no compilamos códecs opcionales.
 - Build completa `lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip` (593693996 bytes, 01:57:16). SHA256 `375248ab9cc9b9d63be13feb3b6d190d408aefa44365c2a35fab806c16cdae09`. Verificados daemon y `carplay.rc` en el árbol de salida, `zygote32` y densidad 320.
-- Pendiente: probar en el stick y medir FPS de captura frente a entrega antes de sustituir scrcpy.
+- Probado en el stick (ver banco de vídeo). Pendiente: entrega por AirPlay y rendimiento en el coche.
 
 ## 2026-12-14 — selección por HDMI al arrancar
-- `init.carplay.rc` consulta el switch MTK al completar el arranque y al activar CarPlay. Solo `0` permite tomar el USB; con TV, dummy EDID o error de lectura se conserva el USB normal. Sin cambios en DTS ni GPIO. No se vigila el hotplug durante la sesión.
+- `init.carplay.rc` consulta el switch MTK al completar el arranque y al activar CarPlay. Solo `0` permite tomar el USB; si el kernel detecta TV/dummy (`1`) o falla la lectura se conserva el USB normal. Un dummy conectado en caliente aún reportó `0`; repetir con él conectado antes de encender y CarPlay desactivado. Sin cambios en DTS ni GPIO. No se vigila el hotplug durante la sesión.
 - Prueba local del condicional con estados simulados: solo `0` activa CarPlay. Pendiente comprobar dos arranques reales con `persist.vendor.carplay.enable=1`, con dummy y sin él. Con dummy conectado desde antes del encendido, comprobar desde un shell del stick:
 
 ```sh
@@ -269,9 +269,84 @@ test "$(cat /sys/class/switch/hdmi/state)" = 1 && test "$(getprop vendor.carplay
 ```
 
 ## Banco de vídeo por ADB (sin coche)
-Con CatPlay parado, `--stream` usa el perfil LG 800×480 a un máximo de 60 fps. Durante 30 s pasa el H.264 Annex B de la misma cola de captura a stdout. Usar `adb shell -T` para separar stderr (logs y FPS) y mover la interfaz durante la prueba: una pantalla estática genera pocos frames. No prueba USB iAP2, AirPlay, audio ni la pantalla táctil. Aplica los cambios temporales de pantalla de la sesión real, incluido apagar HDMI; dejar que termine para que los restablezca.
+Con CatPlay parado, `--stream` usa el perfil LG 800×480 a un máximo de 60 fps. Durante 30 s pasa el H.264 Annex B de la misma cola de captura a stdout. Usar `adb shell -T` para separar stderr (logs y FPS) y mover la interfaz durante la prueba: una pantalla estática genera pocos frames. No prueba USB iAP2, AirPlay, salida de audio del coche ni la pantalla táctil. La versión GPU también lee PCM (ver abajo). Aplica los cambios temporales de pantalla de la sesión real, incluido apagar HDMI; dejar que termine para que los restablezca.
 
 ```sh
 adb shell -T catplay_android --stream | tee /tmp/sheldon.h264 | ffplay -loglevel error -autoexit -flags low_delay -probesize 32 -f h264 -i -
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /tmp/sheldon.h264)" = h264,800,480
+```
+
+### Resultado en Sheldon (2026-12-14, `aea05b1`)
+- Sin HDMI conectado ni sesión CarPlay. Cuatro pasadas de 30 s, 800×480, 8 Mbit/s configurados, animación simple de barras con contador en píxeles a 60 Hz. FFmpeg decodificó cada captura sin errores ni IDs duplicados. Herramientas y vídeos en `/mnt/DATA/los-build/los20-v2/bench/` (fuera de git).
+- MTK con panel lógico encendido: 565 frames (18,8 fps); apagado: 579 (19,3). `screenrecord` nativo, panel encendido: 566 (18,9). Medianas MTK en 450 muestras: `EncTime=53 ms`, `RGB_2_YUV=34 ms`.
+- `CATPLAY_ENCODER=OMX.google.h264.encoder catplay_android --stream` con panel apagado: 1768 frames (58,9 fps), 2 keyframes; `media.codec` rondó dos núcleos en una muestra. `c2.android.avc.encoder` no existe en esta ROM. No se ha cambiado el encoder por defecto. Pendiente comprobar carga y frecuencia de IDR con contenido real y AirPlay.
+
+### 2026-12-14 — banco independiente de captura por GPU (`carplay/capture/`)
+
+Sin modificar la ROM: SurfaceFlinger → SurfaceTexture → PowerVR GE8300 (`GL_EXT_YUV_target`, BT.601) → buffer YV12 de ImageWriter → superficie del encoder AVC de MTK. Sin leer ni copiar los píxeles desde la CPU en el prototipo. El MTK acepta NV12 por ByteBuffer, pero en la ruta directa el formato flexible 35 daba cromas incorrectos. YV12 sí conserva los colores. Descartado MDP de momento: `imgresz_hal.c` configura la conversión RGB→AYUV, no RGB→NV12.
+
+Mapa sintético en movimiento con contador visible, panel físico apagado, 800×480, 8 Mbit/s configurados, una pasada de 30 s por variante. CPU aproximada de `media.codec` + `app_process` por `/proc/<pid>/stat` en el tramo central (100 % = un núcleo; excluye SF, la app, Rust y ADB). Archivos `map-*` en `/mnt/DATA/los-build/los20-v2/bench/`.
+
+| Ruta | Frames / claves | FPS | CPU |
+| --- | ---: | ---: | ---: |
+| scrcpy + MTK de serie | 569 / 10 | 19,0 | 93,5 % |
+| GPU + MTK de serie | 1640 / 28 | 54,7 | 100,6 % |
+| GPU + MTK sin trazas implícitas por consola | 1799 / 31 | 59,96 | 45,9 % |
+| scrcpy + Google sin trazas implícitas por consola | 1758 / 2 | 58,6 | 230,2 % |
+
+- FFmpeg decodificó los 1799 frames de la mejor pasada, contadores consecutivos sin duplicados. 7989 kbit/s reales. De 6273 muestras de las bandas de calibración en 150 frames, ninguna se desvió más de 12/255 por canal. No mide la latencia o la entrega al coche.
+- `drivers/misc/mediatek/videocodec/mt8695/venc_kernel_driver.c:114` fuerza `MT8695_VCODEC_DEBUG` y usa `printk` por frame. Para aislar la consola serie se cambió **temporalmente** la prioridad de mensajes sin nivel (`7 4 1 7` → `7 7 1 7`), manteniendo `dmesg`, y se restauró. Con YV12 `RGB_2_YUV=0`; la mediana de `EncTime` pasó de 18 a 6 ms. En el banco inicial no se tocó el kernel.
+- Este primer banco solo mide vídeo. La integración con audio se describe al final. El stick queda sin APK ni binarios de prueba, con la pantalla y los ajustes restaurados y CarPlay desactivado.
+
+Repetir la captura aislada con una escena animada ya a 800×480, sin `vendor.catplay` en marcha. El programa captura el rectángulo 800×480 del display principal durante 30 s; no cambia el tamaño, el estado del panel ni `printk`. En el host: árbol LOS20 ya compilado en `ANDROID_BUILD_TOP`, compilador NDK 28 en PATH, `ANDROID_SERIAL` explícito. Usar un directorio de prueba nuevo:
+
+```bash
+set -eu
+: "${ANDROID_SERIAL:?indicar el stick}"
+bin=$(bash carplay/capture/build.sh)
+d=/data/local/tmp/sheldonbench
+adb shell mkdir "$d"
+adb push "$bin/grab.jar" "$bin/libgpu.so" "$d/"
+adb shell -T "CLASSPATH=$d/grab.jar timeout 48 app_process / Grab" > /tmp/sheldon-gpu.h264
+adb shell "rm $d/grab.jar $d/libgpu.so && rmdir $d"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /tmp/sheldon-gpu.h264)" = h264,800,480
+ffmpeg -v error -xerror -i /tmp/sheldon-gpu.h264 -f null -
+```
+
+### 2026-12-14 — reproducción y captura simultáneas
+
+Una pasada por variante con 24 s de *Big Buck Bunny* (Blender Foundation, CC BY 3.0, edición Sunflower, desde 02:55). Transcodificación 1920×1080 AVC nivel 4.2 + AAC estéreo. APK temporal con Android `MediaPlayer`, `SurfaceView` de 800×450 y audio silenciado. Panel apagado, prioridad de mensajes implícitos ajustada temporalmente como en el banco anterior. Captura `Grab` → H.264 800×480 por ADB. No se usaron VLC, MX Player, DRM ni el coche.
+
+Contador binario en cada fotograma antes de codificar el fichero fuente. Se verificaron los IDs de entrada y se contaron IDs **distintos** en el H.264 final durante los 24 s de película, no los 30 s de ventana del capturador. Fuentes, scripts y resultados en `/mnt/DATA/los-build/los20-v2/bench/movie/`.
+
+| FPS origen | Main 4.2 → MTK | High 4.2 → Google por software |
+| ---: | ---: | ---: |
+| 24 | 572/576 | 574/576 |
+| 30 | 714/720 | 693/720 |
+| 60 | 1363/1440 | 9/1440 |
+
+- Main 24/30: todas las pérdidas en el primer segundo. Main 60: faltan 77 IDs; el reproductor notificó 14 descartes, no atribuirlos todos al decodificador. High 60 también se congela sin captura (1000 descartes de 1004 frames notificados por el reproductor).
+- `dumpsys media.player` anuncia para MTK Main hasta 4.2 pero High solo hasta 1. Al pedir `OMX.MTK.VIDEO.DECODER.AVC` explícitamente con `MediaExtractor` + `MediaCodec`, mismo **High 1080p60 sin audio**, el decodificador entregó 1440/1440 y se recuperaron 1439/1440 IDs (59,96 fps) en el H.264. No prueba sincronía A/V ni que todos los perfiles High funcionen. Investigar enumeración de perfiles antes de cambiar el sistema.
+- APK y auxiliares retirados del stick, pantalla, rotación, stayon y printk restaurados; sigue sin activarse CarPlay.
+
+### 2026-12-14 — integración de vídeo y audio
+
+- ROM incremental completada (02:46) en `/mnt/DATA/los-build/los20-v2/gpu-audio/lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip`, 593892804 bytes, SHA256 `89c67856050e082acd265adaadee5ad24a5faaa4b01d48b952595ecb81c9e3ee`. ZIP y boot.img verificados; los hashes de daemon, JAR y biblioteca GPU en target_files coinciden con los probados. La anterior del mismo nombre está en `../aea05b1/`.
+- El daemon usa `CarplayCapture.jar` y `libcarplay_gpu.so` en el perfil LG 800×480@60, con vídeo H.264 en el formato de paquetes que ya entiende el daemon. El ayudante admite petición de IDR por stdin. scrcpy se mantiene para PCM 48 kHz estéreo y para vídeo en otras resoluciones o si falla el inicio de la GPU. El encoder software de reserva en Sheldon es `OMX.google.h264.encoder`. La interfaz del micro sigue siendo CarplayMic; no probada en el coche tras el cambio. Si falla el SETUP de audio, se reintenta cada 3 s.
+- Para reproducir la build, tras sincronizar y antes de compilar el kernel aplicar **una vez** desde la raíz de LOS: `git -C kernel/amazon/mt8695 apply "$PWD/device/amazon/sheldon/carplay/0001-mt8695-quiet-venc.patch"`. Solo desactiva el debug forzado de VENC, no cambia printk global. El script local `/mnt/DATA/los-build/los20-v2/build.sh` ya lo hace. Recompilar Rust con `carplay/build-daemon.sh` si cambia el código.
+- Con el HAL Fire OS `audio.r_submix.mt8695.so` se reprodujo el bloqueo dos veces: el mezclador se quedó al escribir tras 4096/5120 frames, el PCM era silencio y la película se paró. Al montar temporalmente `audio.r_submix.default.so` de AOSP en su lugar y reiniciar solo los servicios de audio se resolvió. El producto phone excluye el blob de Amazon, no la salida HDMI primaria. Confirmado que vendor.img contiene solo el submix de AOSP.
+- Se corrigió una cola inicial de ~825 ms en el banco GPU conectando el socket de audio después de SPS/PPS. En el stick, con binarios de prueba y HAL AOSP temporal, película de 24 s Main 4.2 + AAC, sonido habilitado, 12 tonos de 2 kHz y destellos de 100 ms: 12/12 pares en ambas pasadas. A 30 fps llegaron 713/720 imágenes (7 descartes iniciales) y el audio quedó 8–24 ms después del vídeo. A 60 fps llegaron 1408/1440, audio 24–35 ms después. Diferencia entre medianas de los primeros y últimos tres eventos: −1 y 0 ms. Es una estimación a partir de la llegada al daemon y el reloj de muestras PCM, no latencia de altavoces ni de AirPlay. Nivel bajo (pico 502/32768 con el volumen actual). Ejemplo local `/mnt/DATA/los-build/los20-v2/gpu-audio/sheldon-av.mp4` recortado a 23 s, tonos y contador incluidos, +24 dB solo en el MP4.
+- Tras restaurar el banco, se instaló este ZIP por TWRP sideload en el G071 sin wipe (amonet OK), seguido del ZIP de ADB. Arranque confirmado con `sys.boot_completed=1`, USB ADB, CarPlay desactivado, hash del daemon correcto, JAR y biblioteca GPU presentes y solo submix AOSP instalado. Pendientes: rendimiento con el kernel nuevo, HDMI dummy al arrancar, A/V en coche y telephony/mic.
+- Prueba integrada en la ROM nueva: ejecutar como root con CarPlay desactivado, reproducir contenido propio audible mientras corre. El destino PCM debe ser nuevo. stderr incluye `pcm_us` del primer bloque y `video_us` por frame para reconstruir los tiempos variables. Los ficheros sin multiplexar no tienen por sí solos un reloj común.
+
+```bash
+set -eu
+: "${ANDROID_SERIAL:?indicar el stick}"
+pcm=/data/local/tmp/sheldon-$$.pcm
+adb shell -T catplay_android --stream "$pcm" >sheldon.h264 2>sheldon.log
+adb pull "$pcm" sheldon.pcm
+adb shell rm "$pcm"
+grep -q 'video="gpu"' sheldon.log
+ffmpeg -v error -xerror -i sheldon.h264 -f null -
+python3 -c 'import array; p=array.array("h",open("sheldon.pcm","rb").read()); assert len(p)>=29*48000*2 and max(map(abs,p))>0'
 ```

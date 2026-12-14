@@ -1,7 +1,7 @@
 //! catplay_android: sheldon (Android 13) plays the iPhone towards a wired-CarPlay car.
 //!
 //! USB/iAP2/AirPlay-TX: catplay (g_iphone kernel gadget + catplay_carplay_tx_gadget).
-//! LG video: PowerVR → YV12 → MTK AVC. scrcpy-server provides REMOTE_SUBMIX audio and fallback video.
+//! scrcpy-server: PowerVR → YV12 → MTK AVC on the LG, standard capture elsewhere, REMOTE_SUBMIX audio.
 //! Car touch/knob/buttons: the car's own HID descriptors are replayed through /dev/uhid, so the kernel
 //!   (hid-generic) + Android InputReader handle them like a real USB HID device.
 //! Car microphone: CarplayMic receives mono PCM while Android apps record.
@@ -13,7 +13,6 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::{
         android::net::SocketAddrExt,
-        fd::OwnedFd,
         unix::fs::OpenOptionsExt,
         unix::{
             net::{SocketAddr, UnixStream},
@@ -257,7 +256,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                     }
                     CarCommand::ForceKeyFrame(_) => {
                         need_key = true;
-                        if let Some(stdin) = android.gpu.as_mut().and_then(|gpu| gpu.stdin.as_mut()) {
+                        if let Some(stdin) = android.scrcpy.stdin.as_mut() {
                             stdin.write_all(b"K")?;
                         }
                         cmd.respond_ok();
@@ -477,7 +476,6 @@ impl AudioRecorder for Recorder {
 /// Android side: display sized like the car, scrcpy-server running as shell.
 struct Android {
     scrcpy: Child,
-    gpu: Option<Child>,
 }
 
 impl Android {
@@ -501,7 +499,7 @@ impl Android {
             "log_level=info",
             "tunnel_forward=true",
             "control=false",
-            if encoder == "gpu" { "video=false" } else { "video_codec=h264" },
+            "video_codec=h264",
             "audio_codec=raw",
             &format!("max_size={}", w.max(h)),
             &format!("max_fps={fps}"),
@@ -516,26 +514,19 @@ impl Android {
             "cleanup=false", // the cleanup helper would unlink /data/local/tmp/scrcpy-server.jar
         ]);
         as_shell(&mut cmd);
-        if !encoder.is_empty() && encoder != "gpu" {
+        cmd.env_remove("SHELDON_GPU");
+        if encoder == "gpu" {
+            let lib = std::env::var("CATPLAY_CAPTURE_LIB").unwrap_or("/system/lib/libcarplay_gpu.so".into());
+            cmd.env("SHELDON_GPU", lib).stdin(Stdio::piped()).arg("video_encoder=OMX.MTK.VIDEO.ENCODER.AVC");
+        } else if !encoder.is_empty() {
             cmd.arg(format!("video_encoder={encoder}"));
         }
         let scrcpy = cmd.stdout(io::stderr()).spawn()?;
         screen(false);
-        Ok(Self { scrcpy, gpu: None })
+        Ok(Self { scrcpy })
     }
 
-    fn gpu_video(&mut self) -> io::Result<UnixStream> {
-        let (reader, writer) = UnixStream::pair()?;
-        let mut cmd = Command::new("/system/bin/app_process");
-        let jar = std::env::var("CATPLAY_CAPTURE_JAR").unwrap_or("/system/framework/CarplayCapture.jar".into());
-        let lib = std::env::var("CATPLAY_CAPTURE_LIB").unwrap_or("/system/lib/libcarplay_gpu.so".into());
-        cmd.env("CLASSPATH", jar).args(["/", "Grab", &lib, &prop("persist.vendor.carplay.bitrate", "8000000")]);
-        as_shell(&mut cmd);
-        self.gpu = Some(cmd.stdin(Stdio::piped()).stdout(OwnedFd::from(writer)).spawn()?);
-        Ok(reader)
-    }
-
-    /// scrcpy accepts video (if enabled) first, then audio, on the same abstract socket.
+    /// scrcpy accepts video first, then audio, on the same abstract socket.
     fn connect(&self) -> io::Result<UnixStream> {
         let addr = SocketAddr::from_abstract_name(format!("scrcpy_{SCRCPY_SCID}"))?;
         let mut last = io::Error::other("scrcpy did not listen");
@@ -552,10 +543,6 @@ impl Android {
 
 impl Drop for Android {
     fn drop(&mut self) {
-        if let Some(child) = self.gpu.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
         let _ = self.scrcpy.kill();
         let _ = self.scrcpy.wait();
         screen(true);
@@ -628,19 +615,16 @@ fn capture(w: u32, h: u32, fps: u32) -> Res<(Android, UnixStream, UnixStream, Pa
         encoders.push(SW_ENCODER);
     }
     for enc in encoders {
-        let mut android = Android::start(w, h, fps, enc)?;
+        let android = Android::start(w, h, fps, enc)?;
         let init = (|| -> Res<_> {
-            let mut video = if enc == "gpu" { android.gpu_video()? } else { android.connect()? };
-            // scrcpy needs both sockets before sending video. On GPU we can defer PCM
-            // until the first SPS/PPS, avoiding a queued ~0.8 s of audio at startup.
-            let audio = if enc == "gpu" { None } else { Some(android.connect()?) };
+            let mut video = android.connect()?;
+            let audio = android.connect()?;
             video.set_read_timeout(Some(Duration::from_secs(5)))?;
             let config = read_packet(&mut video)?;
             if !config.config || config.data.is_empty() {
                 return Err("missing SPS/PPS".into());
             }
             video.set_read_timeout(None)?;
-            let audio = match audio { Some(s) => s, None => android.connect()? };
             Ok((video, audio, config))
         })();
         match init {

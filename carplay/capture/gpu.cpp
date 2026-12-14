@@ -13,6 +13,15 @@
 } } while (0)
 
 static EGLDisplay display;
+
+extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_release(JNIEnv*, jclass) {
+    EGLContext ctx = eglGetCurrentContext();
+    EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(display, surface);
+    eglDestroyContext(display, ctx);
+    eglTerminate(display);
+}
 static GLuint output;
 static GLint transform;
 static PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC nativeBuffer;
@@ -35,7 +44,7 @@ static GLuint compile(GLenum type, const char* src) {
     return shader;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_Grab_init(JNIEnv*, jclass, jint width, jint height) {
+extern "C" JNIEXPORT jint JNICALL Java_com_genymobile_scrcpy_video_Gpu_init(JNIEnv*, jclass, jint width, jint height) {
     display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     CHECK(eglInitialize(display, nullptr, nullptr));
     EGLConfig cfg;
@@ -94,7 +103,7 @@ void main() {
     return input;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_Grab_render(JNIEnv* env, jclass, jobject dst, jfloatArray matrix) {
+extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_render(JNIEnv* env, jclass, jobject dst, jfloatArray matrix) {
     auto buffer = AHardwareBuffer_fromHardwareBuffer(env, dst);
     CHECK(buffer);
     auto image = createImage(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, nativeBuffer(buffer), nullptr);

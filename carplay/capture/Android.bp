@@ -1,11 +1,3 @@
-java_library {
-    name: "CarplayCapture",
-    srcs: ["Grab.java"],
-    platform_apis: true,
-    installable: true,
-    dex_preopt: { enabled: false },
-}
-
 cc_library_shared {
     name: "libcarplay_gpu",
     srcs: ["gpu.cpp"],

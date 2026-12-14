@@ -298,20 +298,7 @@ Mapa sintético en movimiento con contador visible, panel físico apagado, 800×
 - `drivers/misc/mediatek/videocodec/mt8695/venc_kernel_driver.c:114` fuerza `MT8695_VCODEC_DEBUG` y usa `printk` por frame. Para aislar la consola serie se cambió **temporalmente** la prioridad de mensajes sin nivel (`7 4 1 7` → `7 7 1 7`), manteniendo `dmesg`, y se restauró. Con YV12 `RGB_2_YUV=0`; la mediana de `EncTime` pasó de 18 a 6 ms. En el banco inicial no se tocó el kernel.
 - Este primer banco solo mide vídeo. La integración con audio se describe al final. El stick queda sin APK ni binarios de prueba, con la pantalla y los ajustes restaurados y CarPlay desactivado.
 
-Repetir la captura aislada con una escena animada ya a 800×480, sin `vendor.catplay` en marcha. El programa captura el rectángulo 800×480 del display principal durante 30 s; no cambia el tamaño, el estado del panel ni `printk`. En el host: árbol LOS20 ya compilado en `ANDROID_BUILD_TOP`, compilador NDK 28 en PATH, `ANDROID_SERIAL` explícito. Usar un directorio de prueba nuevo:
-
-```bash
-set -eu
-: "${ANDROID_SERIAL:?indicar el stick}"
-bin=$(bash carplay/capture/build.sh)
-d=/data/local/tmp/sheldonbench
-adb shell mkdir "$d"
-adb push "$bin/grab.jar" "$bin/libgpu.so" "$d/"
-adb shell -T "CLASSPATH=$d/grab.jar timeout 48 app_process / Grab" > /tmp/sheldon-gpu.h264
-adb shell "rm $d/grab.jar $d/libgpu.so && rmdir $d"
-test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 /tmp/sheldon-gpu.h264)" = h264,800,480
-ffmpeg -v error -xerror -i /tmp/sheldon-gpu.h264 -f null -
-```
+El banco autónomo de `Grab` y su script de compilación solo existen hasta `1e62b8b`. Para probar la captura actual usar `catplay_android --stream` como se indica más abajo.
 
 ### 2026-12-14 — reproducción y captura simultáneas
 
@@ -350,3 +337,18 @@ grep -q 'video="gpu"' sheldon.log
 ffmpeg -v error -xerror -i sheldon.h264 -f null -
 python3 -c 'import array; p=array.array("h",open("sheldon.pcm","rb").read()); assert len(p)>=29*48000*2 and max(map(abs,p))>0'
 ```
+
+### 2026-12-14 — scrcpy con captura PowerVR integrada
+
+- Compilación incremental completada en 04:06. ZIP guardado en `/mnt/DATA/los-build/los20-v2/scrcpy-gpu/lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip` (592665578 bytes, SHA256 `59c3b58619e8edd784805607a385a831487227be12cc7fb74a691f50a6929dad`). Verificados CRC, boot.img, OTA de bloques y target_files: JAR idéntico al probado (`29059c11…`), JNI, daemon, CarplayMic y submix AOSP; sin CarplayCapture. No flasheada.
+- Un solo proceso de captura para vídeo y PCM. Ya no se instala `CarplayCapture.jar`. Para 800×480@60 el daemon pasa `SHELDON_GPU=/system/lib/libcarplay_gpu.so` y pide los IDR por stdin (`K`). La conversión a YV12 y el encoder AVC MTK se mantienen. El audio empieza después de SPS/PPS. Sin esa variable se conserva el comportamiento normal de scrcpy (otros perfiles o fallo de arranque GPU). CarplayMic sigue siendo independiente.
+- **Antes de compilar la ROM** ejecutar desde el device tree `./carplay/build-scrcpy.sh` (git, JDK 17, Android SDK 36 con build-tools 36.0.0 y `ANDROID_HOME`). Repetir si cambia el parche. Descarga scrcpy v5.0.1, verifica `a60891aea193d92e7e5c3942700eca63f9d19a5f`, aplica `carplay/capture/0001-scrcpy-sheldon-gpu.patch` en un directorio temporal y usa el build oficial sin Gradle. No se guardan en Git las fuentes ni el JAR. El generado `carplay/prebuilt/scrcpy-sheldon.jar` se instala como `/system/etc/carplay/scrcpy-server.jar`. La licencia se conserva en `carplay/prebuilt/scrcpy-server.LICENSE`. También hay que aplicar el parche de VENC descrito arriba si el árbol de kernel está limpio.
+- En dungeon se puede generar con el SDK del contenedor ya disponible:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/carplay:/carplay" -w /carplay \
+    --entrypoint bash mesa-android-previous ./build-scrcpy.sh
+```
+
+- Pruebas temporales sobre la ROM anterior, sin activar CarPlay: PSS de captura ~78 → 52 MiB. A 30 fps ambas versiones recuperaron 713/720 imágenes. A 60 fps la variante final sin repetición ni segundo limitador recuperó 1400 y 1399/1440, frente a 1405 y 1403 de la anterior. 12/12 tonos en cada una, diferencia audio/vídeo 17–32 ms en la variante final. 9/9 IDR en estático en la prueba sin repetición. Datos del banco en `/mnt/DATA/los-build/los20-v2/scrcpy-probe/`.
+- La primera prueba con repetición automática provocó un reinicio de `media.codec` al cerrar. No se repitió tras desactivarla en la ruta GPU; no demuestra que la carrera esté resuelta. Pendientes: probar la ROM resultante, la ruta de reserva y audio/micrófono en el coche.

@@ -58,10 +58,10 @@ PRODUCT_SYSTEM_PROPERTIES += persist.logd.logpersistd=logcatd
 PRODUCT_VENDOR_PROPERTIES += \
     ro.surface_flinger.max_graphics_width=960 \
     ro.surface_flinger.max_graphics_height=540
-PRODUCT_PACKAGES += CarplayMic CarPlaySettings CarplayCapture libcarplay_gpu
+PRODUCT_PACKAGES += CarplayMic CarPlaySettings libcarplay_gpu
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/carplay/prebuilt/catplay_android:$(TARGET_COPY_OUT_SYSTEM)/bin/catplay_android \
-    $(LOCAL_PATH)/carplay/prebuilt/scrcpy-server.jar:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/scrcpy-server.jar \
+    $(LOCAL_PATH)/carplay/prebuilt/scrcpy-sheldon.jar:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/scrcpy-server.jar \
     $(LOCAL_PATH)/carplay/init.carplay.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/carplay.rc \
     $(LOCAL_PATH)/carplay/media/jazz_in_paris.mp3:$(TARGET_COPY_OUT_SYSTEM)/media/carplay/jazz_in_paris.mp3 \
     $(LOCAL_PATH)/carplay/Vendor_1209_Product_ca7a.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_1209_Product_ca7a.idc

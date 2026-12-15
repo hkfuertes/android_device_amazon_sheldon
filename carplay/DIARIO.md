@@ -411,6 +411,7 @@ En un árbol limpio de LOS20, además de preparar el JAR de CarPlay y aplicar el
 ```sh
 git -C frameworks/av apply "$PWD/device/amazon/sheldon/carplay/0002-mt8695-avc-high.patch"
 git -C frameworks/base apply "$PWD/device/amazon/sheldon/carplay/0003-sheldon-scrcpy-gpu.patch"
+git -C frameworks/av apply "$PWD/device/amazon/sheldon/carplay/0004-mt8695-codec2-ion.patch"
 ```
 
 - `0002` amplía la consulta de perfiles hasta el índice 48 únicamente para `OMX.MTK.VIDEO.DECODER.AVC` no seguro. Android sigue usando las respuestas reales del componente. Para validar después de instalar: repetir MovieBench High 4.2 a 1080p60 sin forzar decodificador y comprobar el nombre del codec y los descartes.
@@ -424,3 +425,29 @@ git -C frameworks/base apply "$PWD/device/amazon/sheldon/carplay/0003-sheldon-sc
 - `media-accel/results`: servidor original de scrcpy 5.0.1 de `24b0830`, sin parche ni selección explícita de encoder, vídeo AVC por ADB. Mapa animado a 800×480 durante 30 s: GPU 1801 fotogramas consecutivos únicos (59,93 fps según PTS), sin GPU 739 únicos (24,96 fps según PTS). Con GPU, 0 de 6314 muestras de color con error >12. Ambos usan el encoder MTK. Sin prueba de audio, cliente gráfico ni AirPlay en este ensayo.
 - `high60`: MovieBench/MediaPlayer eligió automáticamente `OMX.MTK.VIDEO.DECODER.AVC` para High 4.2 a 1080p60. Reprodujo los 24 s en 24,16 s, 17 descartes del reproductor. En paralelo, scrcpy capturó 1388 de 1440 contadores únicos, incluidos el primero y el último. La lectura del banco agotó su espera tras el último fotograma al quedarse la pantalla estática, no durante la reproducción.
 - Retirados APK de prueba y servidor temporal, restablecida la propiedad de depuración. VLC y vídeos siguen instalados. CarPlay habilitado pero inactivo con dummy, `screen_off=0` para la siguiente prueba en el coche.
+
+### 15 de diciembre — scrcpy con opciones predeterminadas
+
+- `media-accel/results/map_default.log`: el servidor oficial 5.0.1 con audio y control predeterminados falla al crear `audio/opus` (`NAME_NOT_FOUND`). La prueba anterior de 60 fps no incluía audio.
+- Cambiando únicamente a `scrcpy --audio-codec=aac`, con ADB reverse, vídeo y control predeterminados, se negocia AVC MTK a 800×480 (resolución lógica actual, no los 1920×1080 físicos). Mapa en movimiento: 1769 fotogramas consecutivos únicos en 30 s, 0 de 6193 muestras de color con error >12. Se abrió AAC y se drenó el canal sin verificar sonido ni reproducción en macOS. No se modificó `wm size` ni se probó una pantalla virtual.
+
+### 15 de diciembre — resolución según CarPlay y audio Opus
+
+- El producto phone usa `debug.stagefright.ccodec=4` (prioridades normales) en lugar de `0`: el APEX `com.android.media.swcodec` ya incluye `c2.android.opus.encoder`. Los demás productos conservan el valor `0`. No se fuerza un encoder de vídeo software.
+- Eliminado el límite fijo de composición HDMI de 960×540. Cuando CarPlay está inactivo al terminar el arranque (incluido el veto por dummy o TV) o se desactiva manualmente, init restablece tamaño y densidad nativos (1920×1080 a 320 dpi en G071). Al conectar el coche el daemon sigue aplicando la resolución negociada (800×480 a 160 dpi en LG). No se monitorizan cambios de HDMI en caliente.
+- 240 simulaciones de init correctas, incluido apagado manual. ZIP verificado `opus-hdmi/lineage-20.0-20261215-UNOFFICIAL-sheldon_phone.zip`, SHA256 `2e54ae52e6850390681c94374b8b9deebe52d839849a652e83f5940a391293e4`. Instalación sin wipe en G071 con ambos sideloads RC=0, amonet OK (`opus-hdmi/flash.aDxMxa`). Con dummy `enable=1 active=0` y USB adb, sin overrides de tamaño ni densidad: 1920×1080 a 320 dpi.
+- `opus-hdmi/results/mapvideo`: servidor oficial 5.0.1 por USB con `--no-audio`, sin limitar vídeo. AVC MTK + PowerVR a 1920×1080, 1193 fotogramas únicos en 30,009 s (39,8 fps), sin contadores ilegibles. No es una prueba del cliente macOS ni del coche.
+- Con las opciones predeterminadas encuentra Opus, pero falla al iniciar. `movieraw`: `--audio-codec=raw` recibió 33,56 s de silencio (pico 0); también falla el decodificador AAC de MovieBench. AVC MTK sí reprodujo el clip (5 descartes). Kernel: `ion_sec_heap_map_user do not suppuprt`, `mmap failed`, `cannot allocate memory at all`. Retirados APK, servidor y túnel de prueba.
+- El kernel prueba primero el heap de mayor ID (13, protegido). El heap multimedia es el 10, máscara 1024. Configurar `ro.com.android.media.swcodec.ion.heapmask=1024` solo para este arranque y reiniciar `media.swcodec` no bastó: el servicio leyó el valor, pero `libcodec2_vndk.so` de la plataforma, usado también por el APEX aplanado, compilaba la rama sin `__ANDROID_APEX__` que fija `~0`. `0004` lee la propiedad también en esa rama y conserva el valor anterior si no se define. ZIP `opus-ion/lineage-20.0-20261215-UNOFFICIAL-sheldon_phone.zip` verificado (SHA256 `387a445764bd67bded29a3416bb54d84a9dc4ec5c5a7b4480c16beba822704ac`): propiedad y biblioteca presentes. Instalación sin wipe en G071 (`opus-ion/flash.efhNvm`), ambos RC=0, amonet OK. Máscara 1024, biblioteca verificada por SHA256.
+
+### 15 de diciembre — audio y vídeo con el servidor oficial sin opciones multimedia
+
+- `opus-ion/results/movie`: reproducción H.264 MTK + `c2.android.aac.decoder`, captura 1920×1080 con GPU y `c2.android.opus.encoder`. Decodificados 1689 paquetes Opus estéreo con libopus en el host. 12/12 tonos de 2 kHz en ambos canales y 12 destellos; diferencia de PTS tono−destello de +13 a +56 ms. Hay variaciones en los PTS de audio (19 intervalos >30 ms), no una medida de latencia audible de macOS. El vídeo deja de emitir al quedar estático tras el clip.
+- `map`: 1201 fotogramas únicos en 30,015 s (40,0 fps) con Opus activo a 1080p. Sin cambios de códec ni tombstones nuevos. Es una prueba por USB, no del coche ni del cliente gráfico de Mac.
+- `moviemix`: subir volumen **durante** la captura cambia `remote_submix` y no `speaker`. Pasar de 5/15 a 10/15 subió los tonos de −39,5 a −21,4 dBFS (+18 dB), y volver a 5 recuperó el nivel original. Antes de iniciar la captura solo cambiaba `speaker`. Volumen restaurado a 5 en ambas rutas; APK, servidor y túnel de prueba retirados. Dummy presente, USB adb, CarPlay habilitado pero inactivo.
+
+### 15 de diciembre — volumen inicial de captura
+
+- `CarPlaySettings/.CaptureVolume` usa `AudioDeviceVolumeManager` al arrancar: si la música de `remote_submix` sigue a 5/15 la pone a 10/15, sin tocar las demás salidas. Se deshabilita tras confirmar el cambio o encontrar otro nivel. Si Android ignora la escritura durante una captura, se reintentará en el siguiente arranque. Los cambios manuales posteriores, incluido volver a 5, se conservan.
+- 32 casos simulados de volumen y 240 de USB/pantalla. Verificados APK, receptor, permisos y bloques de la OTA `volume10/lineage-20.0-20261215-UNOFFICIAL-sheldon_phone.zip`, SHA256 `6aaf026865a233b838f181ef845c74e855bdb4b08321084345b8f6c46779e031`. No flasheada: el cambio automático aún no está probado en Android.
+- Comprobación tras instalar con dummy y sin iniciar captura (partiendo de 5/15): `adb -s G071CQ1560161WEV shell settings get system volume_music_remote_submix` debe devolver `10`. Con scrcpy abierto, cambiar el nivel y comprobar que se mantiene tras reiniciar. El audio en el coche sigue pendiente de prueba.

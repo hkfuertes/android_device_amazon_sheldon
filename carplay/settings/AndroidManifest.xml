@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.amazon.sheldon.carplay.settings">
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING"/>
     <application android:label="@string/title" android:icon="@drawable/ic_car">
+        <receiver android:name=".CaptureVolume" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
         <!-- Settings only loads switch tiles from system apps; the permission keeps other apps from flipping it -->
         <provider android:name=".CarPlaySwitches"
             android:authorities="com.amazon.sheldon.carplay.settings.switches"

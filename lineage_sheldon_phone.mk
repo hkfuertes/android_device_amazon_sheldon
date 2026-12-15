@@ -53,11 +53,12 @@ PRODUCT_COPY_FILES += \
 # drop once CarPlay works ("adb shell setprop persist.logd.logpersistd stop" turns it off at runtime)
 PRODUCT_SYSTEM_PROPERTIES += persist.logd.logpersistd=logcatd
 
-# GPU composes the 1080p HDMI plane + the CarPlay copy every frame (~20fps cap). Compose the primary
-# at 540p and let HWC scale it up. ponytail: global (TV output gets softer); raise/drop if not in a car.
+# Normal Codec2 ranks expose the AOSP Opus encoder without preferring software AVC over MTK.
+# MTK ION multimedia heap (1 << 10); the default mask selects the non-mappable secure heap.
+PRODUCT_SYSTEM_PROPERTIES += ro.com.android.media.swcodec.ion.heapmask=1024
 PRODUCT_VENDOR_PROPERTIES += \
-    ro.surface_flinger.max_graphics_width=960 \
-    ro.surface_flinger.max_graphics_height=540
+    debug.stagefright.ccodec=4 \
+    persist.vendor.carplay.enable=0
 PRODUCT_PACKAGES += CarplayMic CarPlaySettings libcarplay_gpu
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/carplay/prebuilt/catplay_android:$(TARGET_COPY_OUT_SYSTEM)/bin/catplay_android \

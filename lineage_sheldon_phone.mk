@@ -18,7 +18,7 @@ PRODUCT_NO_CAMERA := true
 # (tablet_wifionly would add window_extensions + tablet characteristics, which misbehaved on the car screen).
 $(call inherit-product, vendor/lineage/config/common_full.mk)
 $(call inherit-product, vendor/lineage/config/wifionly.mk)
-PRODUCT_PACKAGES += LatinIME
+PRODUCT_PACKAGES += LatinIME SheldonProvision
 PRODUCT_PACKAGE_OVERLAYS += vendor/lineage/overlay/dictionaries
 PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += vendor/lineage/overlay/dictionaries
 

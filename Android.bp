@@ -6,3 +6,10 @@
 
 soong_namespace {
 }
+
+// Provision sets device_provisioned and user_setup_complete, then disables itself.
+override_android_app {
+    name: "SheldonProvision",
+    base: "Provision",
+    overrides: ["LineageSetupWizard"],
+}

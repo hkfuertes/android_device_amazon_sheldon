@@ -261,11 +261,13 @@ Sin probar en dispositivo.
 - Probado en el stick (ver banco de vídeo). Pendiente: entrega por AirPlay y rendimiento en el coche.
 
 ## 2026-12-14 — selección por HDMI al arrancar
-- `init.carplay.rc` consulta el switch MTK al completar el arranque y al activar CarPlay. Solo `0` permite tomar el USB; si el kernel detecta TV/dummy (`1`) o falla la lectura se conserva el USB normal. Un dummy conectado en caliente aún reportó `0`; repetir con él conectado antes de encender y CarPlay desactivado. Sin cambios en DTS ni GPIO. No se vigila el hotplug durante la sesión.
-- Prueba local del condicional con estados simulados: solo `0` activa CarPlay. Pendiente comprobar dos arranques reales con `persist.vendor.carplay.enable=1`, con dummy y sin él. Con dummy conectado desde antes del encendido, comprobar desde un shell del stick:
+- G071 con ROM `6e6408f`: tras arrancar con el dummy, `hdmi=0` y `cec_hdmi=1`. Al desenchufarlo, ambos a 0. En MT8695, `HDMI_PLUG_IN_ONLY` genera `HDMI_STATE_NO_DEVICE` y el evento CEC `GET_PA`. El filtro anterior solo leía `hdmi` y habría tomado el USB.
+- Al completar el arranque o activar CarPlay manualmente, `init.carplay.rc` solo permite tomar el USB si ambos switches indican 0. Cualquier otro evento CEC o fallo de lectura conserva el USB normal y la preferencia. Sin cambios en DTS ni GPIO ni vigilancia del hotplug durante la sesión.
+- Compilación verificada: `/mnt/DATA/los-build/los20-v2/hdmi-dummy/lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip`, SHA256 `dcc1e6b3171554d1aab46e1ec78f9d17adb4c790bfe45627e5469fce311d6eea`. El ZIP anterior está en `scrcpy-gpu/` con el mismo nombre.
+- El condicional pasó 64 combinaciones simuladas y una consulta en el G071 sin dummy (0/0, permitiría arrancar). Instalado en G071 por sideload TWRP sin wipe, seguido de ADB, ambos RC=0 (`hdmi-dummy/flash.JNAJc8`). Confirmado con el dummy al activar y al reiniciar: `persist.vendor.carplay.enable=1`, switches 0/1, USB ADB, sin `vendor.carplay.active=1` ni daemon. VLC 3.7.1 y los dos vídeos de `/sdcard/Movies/` siguen presentes. Sin dummy, la LG negocia pero se desconecta (ver comparación al final). Para verificar con el dummy conectado antes de encender:
 
 ```sh
-test "$(cat /sys/class/switch/hdmi/state)" = 1 && test "$(getprop vendor.carplay.active)" != 1 && test "$(getprop init.svc.vendor.catplay)" != running
+test "$(cat /sys/class/switch/cec_hdmi/state)" = 1 && test "$(getprop vendor.carplay.active)" != 1 && test "$(getprop init.svc.vendor.catplay)" != running
 ```
 
 ## Banco de vídeo por ADB (sin coche)
@@ -351,4 +353,42 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/carplay:/carplay" -w /carpla
 ```
 
 - Pruebas temporales sobre la ROM anterior, sin activar CarPlay: PSS de captura ~78 → 52 MiB. A 30 fps ambas versiones recuperaron 713/720 imágenes. A 60 fps la variante final sin repetición ni segundo limitador recuperó 1400 y 1399/1440, frente a 1405 y 1403 de la anterior. 12/12 tonos en cada una, diferencia audio/vídeo 17–32 ms en la variante final. 9/9 IDR en estático en la prueba sin repetición. Datos del banco en `/mnt/DATA/los-build/los20-v2/scrcpy-probe/`.
-- La primera prueba con repetición automática provocó un reinicio de `media.codec` al cerrar. No se repitió tras desactivarla en la ruta GPU; no demuestra que la carrera esté resuelta. Pendientes: probar la ROM resultante, la ruta de reserva y audio/micrófono en el coche.
+- La primera prueba con repetición automática provocó un reinicio de `media.codec` al cerrar. No se repitió tras desactivarla en la ruta GPU; no demuestra que la carrera esté resuelta. Pendientes: probar la ruta de reserva y audio/micrófono en el coche.
+
+### 2026-12-14 — LG: pantalla negra y desconexión USB
+
+- Comparación offline: `los-build/sheldon-logs-20261101-181148.tgz` frente a `los-build/los20-v2/hdmi-dummy/carlogs.f8MkpR/logcat.00{2,3,4}`. Usar tiempo de kernel relativo al arranque; el reloj de Android salta al arrancar. El fallo de `media.codec` de `tombstone_01` figura en el arranque posterior con dummy, no en los dos intentos del coche.
+- Antes: el gadget Android estuvo configurado 0,39 s o no llegó a configurarse. Tras asociar `usb0`, la LG pidió `RequestUI` a +4,62/+4,87 s y se envió vídeo a +6,25/+6,02 s. Ahora: Android estuvo configurado 22,48/21,83 s antes de soltar el USB. El cambio de rol a host, la enumeración LG `1004:771a`, NCM y los dispositivos de entrada funcionan en ambos casos. `g_iphone` no cambió respecto a `8f5a9c7`.
+- En el primer intento, `capture: video="gpu"` a +6,15 s; desconexión a +6,41 s. En el segundo, desconexión a +3,68 s sin llegar a iniciar scrcpy. Se pierde iAP2 (`ENODEV`) y se desmonta NCM. En ambos se inicia otra enumeración USB ~426 ms después. No hay prueba de quién provocó el corte ni de que el coche recibiera el primer fotograma. `SetupWizard` se recrea en los dos intentos, pero no se ha demostrado causalidad.
+- Hipótesis a aislar: el nuevo filtro de HDMI retrasó la liberación del USB hasta `sys.boot_completed`. No está demostrado que cause el corte.
+
+### Prueba de reserva temprana del USB
+
+- Compilación incremental (02:29): `/mnt/DATA/los-build/los20-v2/early-usb/lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip`, SHA256 `61c499c7ce61bdcfb5e5a0c7b9089106f5700e9a0363af02df2923fef0a24735`. Verificados CRC, boot y `carplay.rc` extraído de `system.new.dat.br` (idéntico al fuente). Instalación en G071 por sideload TWRP sin wipe, seguida del ZIP de ADB (ambos RC=0, amonet OK, `early-usb/flash.3Py8ly`).
+- Con `persist.vendor.carplay.enable=1`, `on boot` pone `sys.usb.config=none` sin desmontar FunctionFS. Con dummy, TV, lectura incierta o cancelación recupera `persist.sys.usb.config`. **ADB por USB no estará disponible hasta que termine el arranque** en el caso del dummy. Sin HDMI, el arranque de `vendor.catplay` y la toma de la UDC siguen esperando a `sys.boot_completed`. No se modifica la preferencia persistente, el kernel, la captura ni SetupWizard.
+- Validación local sin dispositivo: `host_init_verifier carplay/init.carplay.rc` y `python3 /mnt/DATA/los-build/los20-v2/check-early-usb.py` desde la raíz del device tree. Simula 240 combinaciones de configuración USB, activación, cancelación y estados HDMI/CEC; no reproduce las carreras de hardware. El condicional HDMI también pasó 64 combinaciones aisladas.
+- G071 con dummy: reserva temprana a 8,40 s, decisión HDMI a 31,04 s, restauración a 31,59 s y primera configuración USB a 32,33 s. ADB recuperado, CatPlay parado con preferencia habilitada, VLC y ambos vídeos conservados. SHA256 de `carplay.rc` instalado idéntico al fuente. Comprobación tras el arranque superada:
+
+```sh
+adb -s G071CQ1560161WEV shell 'test "$(getprop sys.boot_completed)" = 1 && test "$(getprop persist.vendor.carplay.enable)" = 1 && test "$(getprop vendor.carplay.usb_pending)" = 0 && test "$(getprop vendor.carplay.active)" = 0 && test "$(getprop sys.usb.state)" = adb'
+```
+
+- Coche, registros `early-usb/carlogs.aWoZH4/`: cuatro arranques sin dummy; ya no aparece la configuración USB de Android antes de `g_iphone`, pero el problema persiste. Tres llegan a `usb0` y al modo noche; el cuarto log acaba durante la enumeración. En dos hay `USB disconnect` a +5,01 y +0,95 s desde la asociación de `usb0`, `ENODEV` en iAP2 y reenumeración ~0,43 s después. En los otros dos el log se interrumpe sin registrar desconexión.
+- `tombstone_02`: `media.codec` abortó en `LWProducerListener::onBufferReleased` a +1,15 s **después** del primer corte, durante la limpieza. En ese intento la captura se preparó a +1,03 s tras perder USB; en el otro corte aún no se había lanzado scrcpy. No atribuir el corte inicial al fallo de cierre. El usuario confirma que lo desenchufó una sola vez. Cuatro arranques en el coche implican al menos dos reinicios no manuales; últimos tiempos de kernel registrados: 45,56 / 37,18 / 37,96 / 35,59 s. `cold,powerkey` no distingue caída de tensión, corte de VBUS por la LG o reset del SoC. Los `SYSTEM_LAST_KMSG` guardados corresponden a reinicios ADB anteriores, no al coche.
+
+### 14 de diciembre — sin asistente de configuración
+
+- G071 en vivo, con dummy: `pm disable-user --user 0 org.lineageos.setupwizard`, `settings put global device_provisioned 1` y `settings --user 0 put secure user_setup_complete 1`. Esperar más de 10 s antes de reiniciar: PackageManager difiere la escritura (`WRITE_SETTINGS_DELAY`); `sync` inmediato no bastó. Con solo los flags, el asistente bloqueó la barra (`0x03a50000`) aunque Quickstep ya respondía como HOME.
+- Tras el segundo reinicio: paquete deshabilitado (`enabled=3`), ambos ajustes a 1, sin proceso del asistente. Al deslizar la pantalla de bloqueo, `mDisableRecords.size=0` y Quickstep `Normal → Overview → Normal`. Con dummy CatPlay sigue inactivo y ADB disponible. Pendiente probar en la LG si esto afecta al corte.
+- Solo `lineage_sheldon_phone`: `SheldonProvision` reutiliza `Provision` de AOSP en vez de `LineageSetupWizard`. Configura ambas claves una vez y desactiva su actividad. Verificados en target_files el APK, sus permisos y la ausencia del asistente. ZIP verificado, no flasheado: `/mnt/DATA/los-build/los20-v2/no-wizard/lineage-20.0-20261214-UNOFFICIAL-sheldon_phone.zip`, SHA256 `3ad0bd35ccf7eac99ae47d2afb80f68c22c302c932de93e3317e6c350267cced`.
+
+### 15 de diciembre — control de noviembre
+
+- El usuario confirma que el síntoma persiste tras quitar el asistente en vivo. Comparando `181148` con `early-usb/carlogs.aWoZH4/logcat.005`, las 18 peticiones de control registradas por `g_iphone` coinciden en tipo, petición, valor, índice, longitud y orden. Configuración iPod → NCM: 2,270 frente a 2,262 s. La diferencia visible es posterior: en noviembre el primer vídeo salió a +6,02 s desde NCM; en el intento fallido el USB cayó a +5,01 s. Esto no demuestra un timeout de vídeo.
+- Rama local `lineage-20.0-carplay-november` anclada en `68432f2`, sin tocar la v2. Control: tablet, musl y scrcpy originales del commit, submix MTK, kernel de LOS20 sin el parche de trazas VENC. Se recompila con el árbol LOS20 actual: no es el ZIP histórico exacto. No hay veto por dummy. Al arrancar con `persist.vendor.carplay.enable=1` se pierde ADB USB incluso con el dummy. Prever recuperación por TWRP antes de probar. No hacer wipe para esta comparación.
+- Compilación (29:09) y verificación terminadas, sin flashear. `/mnt/DATA/los-build/los20-v2/november-68432f2/lineage-20.0-20261215-UNOFFICIAL-sheldon_tab.zip`, SHA256 `2bef7de90690244c0177dbfaf3305f09e44bb62f7602e91c0bc0dc21f82bdbff`. `verify.py` en ese directorio reconstruye las particiones del ZIP y compara daemon, rc y scrcpy con Git; también verifica propiedades activas, HAL, módulos y trazas VENC. La v2 sigue en `../no-wizard/`. Si la referencia no conecta, revisar primero en logs `usb0` y la ruta IPv6: esta versión instala la regla antes de `boot_completed` y netd puede borrarla.
+
+### 15 de diciembre — v2 sin asistente en vivo
+
+- `early-usb/dec15.v2MaXy`: un arranque en el coche, sin WelcomeActivity. Se establece NCM dos veces sin reiniciar Android. En la primera sesión, SurfaceFlinger apaga la pantalla a +3,90 s; se pierde USB a +4,58 s y termina de prepararse la captura GPU a +5,24 s. El segundo intento llega al micrófono antes de terminar el registro.
+- Siguiente prueba: solo en el G071, `persist.vendor.carplay.screen_off=0` para mantener encendida la pantalla lógica. La ROM conserva el valor predeterminado. No confundir esta prueba con el control de noviembre, todavía sin instalar.

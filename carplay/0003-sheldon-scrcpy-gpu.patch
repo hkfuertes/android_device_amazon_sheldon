@@ -1,0 +1,210 @@
+diff --git a/media/java/android/media/MediaCodec.java b/media/java/android/media/MediaCodec.java
+index 220232d..60e8692 100644
+--- a/media/java/android/media/MediaCodec.java
++++ b/media/java/android/media/MediaCodec.java
+@@ -2001,9 +2001,18 @@ final public class MediaCodec {
+     }
+
+     private String mNameAtCreation;
++    private SheldonGpu mSheldonGpu;
++
++    private void closeSheldonGpu() {
++        if (mSheldonGpu != null) {
++            mSheldonGpu.close();
++            mSheldonGpu = null;
++        }
++    }
+
+     @Override
+     protected void finalize() {
++        closeSheldonGpu();
+         native_finalize();
+         mCrypto = null;
+     }
+@@ -2019,6 +2028,7 @@ final public class MediaCodec {
+      * @throws IllegalStateException if in the Released state.
+      */
+     public final void reset() {
++        closeSheldonGpu();
+         freeAllTrackedBuffers(); // free buffers first
+         native_reset();
+         mCrypto = null;
+@@ -2034,6 +2044,7 @@ final public class MediaCodec {
+      * to do this for you at some point in the future.
+      */
+     public final void release() {
++        closeSheldonGpu();
+         freeAllTrackedBuffers(); // free buffers first
+         native_release();
+         mCrypto = null;
+@@ -2178,6 +2189,13 @@ final public class MediaCodec {
+         Object[] values = null;
+
+         if (format != null) {
++            if ((flags & CONFIGURE_FLAG_ENCODE) != 0 && crypto == null
++                    && descramblerBinder == null && SheldonGpu.supports(this, format)) {
++                mSheldonGpu = new SheldonGpu(format);
++                format = new MediaFormat(format);
++                // Repeating ImageWriter buffers can race MTK buffer release on stop.
++                format.removeKey(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER);
++            }
+             Map<String, Object> formatMap = format.getMap();
+             keys = new String[formatMap.size()];
+             values = new Object[formatMap.size()];
+@@ -2306,7 +2324,12 @@ final public class MediaCodec {
+      * @throws IllegalStateException if not in the Configured state.
+      */
+     @NonNull
+-    public native final Surface createInputSurface();
++    public final Surface createInputSurface() {
++        Surface sink = native_createInputSurface();
++        return mSheldonGpu == null ? sink : mSheldonGpu.start(sink);
++    }
++
++    private native Surface native_createInputSurface();
+
+     /**
+      * After successfully configuring the component, call {@code start}.
+@@ -2332,6 +2355,7 @@ final public class MediaCodec {
+      * @throws IllegalStateException if in the Released state.
+      */
+     public final void stop() {
++        closeSheldonGpu();
+         native_stop();
+         freeAllTrackedBuffers();
+
+diff --git a/media/jni/android_media_MediaCodec.cpp b/media/jni/android_media_MediaCodec.cpp
+index 1183ca3..b005e73 100644
+--- a/media/jni/android_media_MediaCodec.cpp
++++ b/media/jni/android_media_MediaCodec.cpp
+@@ -3478,7 +3478,7 @@ static const JNINativeMethod gMethods[] = {
+       "(Landroid/view/Surface;)V",
+       (void *)android_media_MediaCodec_native_setSurface },
+
+-    { "createInputSurface", "()Landroid/view/Surface;",
++    { "native_createInputSurface", "()Landroid/view/Surface;",
+       (void *)android_media_MediaCodec_createInputSurface },
+
+     { "native_start", "()V", (void *)android_media_MediaCodec_start },
+diff --git a/media/java/android/media/SheldonGpu.java b/media/java/android/media/SheldonGpu.java
+new file mode 100644
+index 0000000..f2c5d63
+--- /dev/null
++++ b/media/java/android/media/SheldonGpu.java
+@@ -0,0 +1,116 @@
++package android.media;
++
++import android.graphics.ImageFormat;
++import android.graphics.SurfaceTexture;
++import android.hardware.HardwareBuffer;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.os.Process;
++import android.os.SystemProperties;
++import android.util.Log;
++import android.view.Surface;
++
++import java.util.concurrent.FutureTask;
++
++/** RGB to YV12 for the stock scrcpy server on Sheldon. @hide */
++final class SheldonGpu {
++    private static final String TAG = "SheldonGpu";
++    private static native int init(int width, int height);
++    private static native void render(HardwareBuffer dst, float[] matrix);
++    private static native void release();
++
++    static boolean supports(MediaCodec codec, MediaFormat format) {
++        int uid = Process.myUid();
++        if ((uid != Process.SHELL_UID && uid != Process.ROOT_UID)
++                || !"/data/local/tmp/scrcpy-server.jar".equals(System.getenv("CLASSPATH"))
++                || System.getenv("SHELDON_GPU") != null
++                || !SystemProperties.getBoolean("debug.sheldon.scrcpy_gpu", true)
++                || !"OMX.MTK.VIDEO.ENCODER.AVC".equals(codec.getCanonicalName())
++                || format.getInteger(MediaFormat.KEY_COLOR_FORMAT, 0)
++                        != MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) return false;
++        int w = format.getInteger(MediaFormat.KEY_WIDTH, 0);
++        int h = format.getInteger(MediaFormat.KEY_HEIGHT, 0);
++        // Both YV12 chroma strides must be 16-byte aligned, with no row padding.
++        return w > 0 && h > 0 && w % 32 == 0 && h % 2 == 0;
++    }
++
++    private final int mWidth;
++    private final int mHeight;
++    private final float[] mMatrix = new float[16];
++    private Handler mHandler;
++    private SurfaceTexture mInput;
++    private ImageWriter mWriter;
++    private Surface mSink;
++
++    SheldonGpu(MediaFormat format) {
++        mWidth = format.getInteger(MediaFormat.KEY_WIDTH);
++        mHeight = format.getInteger(MediaFormat.KEY_HEIGHT);
++    }
++
++    Surface start(Surface sink) {
++        HandlerThread thread = new HandlerThread(TAG);
++        thread.start();
++        mHandler = new Handler(thread.getLooper());
++        FutureTask<Surface> task = new FutureTask<>(() -> {
++            System.loadLibrary("carplay_gpu");
++            mInput = new SurfaceTexture(init(mWidth, mHeight));
++            mInput.setDefaultBufferSize(mWidth, mHeight);
++            mWriter = new ImageWriter.Builder(sink).setMaxImages(3)
++                    .setHardwareBufferFormat(ImageFormat.YV12)
++                    .setUsage(HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_VIDEO_ENCODE
++                            | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE).build();
++            // Validate gralloc and the GL framebuffer before replacing the caller's surface.
++            try (Image test = mWriter.dequeueInputImage()) {
++                convert(test, null);
++            }
++            mInput.setOnFrameAvailableListener(this::draw, mHandler);
++            return new Surface(mInput);
++        });
++        mHandler.post(task);
++        try {
++            Surface source = task.get();
++            mSink = sink;
++            Log.i(TAG, "MTK GPU YV12 " + mWidth + "x" + mHeight);
++            return source;
++        } catch (Exception e) {
++            Log.w(TAG, "Using original encoder surface", e);
++            close();
++            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
++            return sink;
++        }
++    }
++
++    private void convert(Image image, float[] matrix) {
++        try (HardwareBuffer buffer = image.getHardwareBuffer()) {
++            if (buffer.getFormat() != ImageFormat.YV12 || buffer.getWidth() != mWidth
++                    || buffer.getHeight() != mHeight) throw new IllegalStateException("Bad YV12 buffer");
++            render(buffer, matrix);
++        }
++    }
++
++    private void draw(SurfaceTexture texture) {
++        try (Image image = mWriter.dequeueInputImage()) {
++            texture.updateTexImage();
++            texture.getTransformMatrix(mMatrix);
++            convert(image, mMatrix);
++            image.setTimestamp(texture.getTimestamp());
++            mWriter.queueInputImage(image);
++        } catch (RuntimeException e) {
++            Log.w(TAG, "Encoder input stopped", e);
++            texture.setOnFrameAvailableListener(null);
++        }
++    }
++
++    void close() {
++        if (mHandler == null) return;
++        Thread thread = mHandler.getLooper().getThread();
++        if (!thread.isAlive()) return;
++        mHandler.postAtFrontOfQueue(() -> {
++            if (mInput != null) { mInput.release(); release(); }
++            if (mWriter != null) mWriter.close();
++            if (mSink != null) mSink.release();
++            mHandler.getLooper().quit();
++        });
++        try { thread.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
++    }
++}

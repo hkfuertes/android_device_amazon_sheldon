@@ -1,33 +1,36 @@
-// One GL context per capture process; Android releases its resources on process exit.
+// Each encoder owns one GL thread. Never terminate the caller on driver errors.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl31.h>
 #include <GLES2/gl2ext.h>
 #include <android/hardware_buffer_jni.h>
 #include <cstdio>
-#include <cstdlib>
 
 #define CHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "%s failed (GL %x, EGL %x)\n", #expr, glGetError(), eglGetError()); \
-    exit(2); \
+    return 0; \
 } } while (0)
 
-static EGLDisplay display;
+static thread_local EGLDisplay display;
+static thread_local EGLContext context;
+static thread_local EGLSurface surface;
+static thread_local GLuint output;
+static thread_local GLint transform;
+static thread_local PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC nativeBuffer;
+static thread_local PFNEGLCREATEIMAGEKHRPROC createImage;
+static thread_local PFNEGLDESTROYIMAGEKHRPROC destroyImage;
+static thread_local PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bindImage;
 
-extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_release(JNIEnv*, jclass) {
-    EGLContext ctx = eglGetCurrentContext();
-    EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+static void release() {
+    if (!display) return;
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    eglDestroySurface(display, surface);
-    eglDestroyContext(display, ctx);
+    if (surface) eglDestroySurface(display, surface);
+    if (context) eglDestroyContext(display, context);
     eglTerminate(display);
+    surface = EGL_NO_SURFACE;
+    context = EGL_NO_CONTEXT;
+    display = EGL_NO_DISPLAY;
 }
-static GLuint output;
-static GLint transform;
-static PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC nativeBuffer;
-static PFNEGLCREATEIMAGEKHRPROC createImage;
-static PFNEGLDESTROYIMAGEKHRPROC destroyImage;
-static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bindImage;
 
 static GLuint compile(GLenum type, const char* src) {
     GLuint shader = glCreateShader(type);
@@ -39,12 +42,12 @@ static GLuint compile(GLenum type, const char* src) {
         char log[1024];
         glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
         fprintf(stderr, "%s\n", log);
-        exit(2);
+        return 0;
     }
     return shader;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_genymobile_scrcpy_video_Gpu_init(JNIEnv*, jclass, jint width, jint height) {
+static jint init(jint width, jint height) {
     display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     CHECK(eglInitialize(display, nullptr, nullptr));
     EGLConfig cfg;
@@ -54,8 +57,9 @@ extern "C" JNIEXPORT jint JNICALL Java_com_genymobile_scrcpy_video_Gpu_init(JNIE
     CHECK(eglChooseConfig(display, attrs, &cfg, 1, &n) && n == 1);
     EGLint ctx[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     EGLint pb[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-    auto context = eglCreateContext(display, cfg, EGL_NO_CONTEXT, ctx);
-    auto surface = eglCreatePbufferSurface(display, cfg, pb);
+    context = eglCreateContext(display, cfg, EGL_NO_CONTEXT, ctx);
+    surface = eglCreatePbufferSurface(display, cfg, pb);
+    CHECK(context && surface);
     CHECK(eglMakeCurrent(display, surface, surface, context));
     fprintf(stderr, "%s %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
 
@@ -103,7 +107,7 @@ void main() {
     return input;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_render(JNIEnv* env, jclass, jobject dst, jfloatArray matrix) {
+static bool render(JNIEnv* env, jobject dst, jfloatArray matrix) {
     auto buffer = AHardwareBuffer_fromHardwareBuffer(env, dst);
     CHECK(buffer);
     auto image = createImage(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, nativeBuffer(buffer), nullptr);
@@ -115,6 +119,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_render(JN
     destroyImage(display, image);
     glActiveTexture(GL_TEXTURE0);
     CHECK(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    CHECK(glGetError() == GL_NO_ERROR);
+    if (!matrix) return true; // Preflight YV12 before a producer has queued any input.
     float mat[16];
     env->GetFloatArrayRegion(matrix, 0, 16, mat);
     glUniformMatrix4fv(transform, 1, GL_FALSE, mat);
@@ -122,4 +128,37 @@ extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_render(JN
     CHECK(glGetError() == GL_NO_ERROR);
     // ImageWriter won't wait for this GL context. Finish before handing the image to the codec.
     glFinish();
+    return true;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_android_media_SheldonGpu_init(JNIEnv* env, jclass, jint w, jint h) {
+    jint input = init(w, h);
+    if (!input) {
+        release();
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "GPU init failed");
+    }
+    return input;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_android_media_SheldonGpu_render(JNIEnv* env, jclass, jobject dst, jfloatArray matrix) {
+    if (!render(env, dst, matrix) && !env->ExceptionCheck()) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "GPU render failed");
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_android_media_SheldonGpu_release(JNIEnv*, jclass) {
+    release();
+}
+
+// The CarPlay server runs in a separate app_process and controls IDR requests itself.
+extern "C" JNIEXPORT jint JNICALL Java_com_genymobile_scrcpy_video_Gpu_init(JNIEnv* env, jclass cls, jint w, jint h) {
+    return Java_android_media_SheldonGpu_init(env, cls, w, h);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_render(JNIEnv* env, jclass cls, jobject dst, jfloatArray matrix) {
+    Java_android_media_SheldonGpu_render(env, cls, dst, matrix);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_release(JNIEnv*, jclass) {
+    release();
 }

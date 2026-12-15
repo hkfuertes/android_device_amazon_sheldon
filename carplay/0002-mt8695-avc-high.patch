@@ -1,0 +1,25 @@
+diff --git a/media/libstagefright/ACodec.cpp b/media/libstagefright/ACodec.cpp
+index 52c4c0f..e58eee2 100644
+--- a/media/libstagefright/ACodec.cpp
++++ b/media/libstagefright/ACodec.cpp
+@@ -9049,7 +9049,10 @@ status_t ACodec::queryCapabilities(
+         InitOMXParams(&param);
+         param.nPortIndex = isEncoder ? kPortIndexOutput : kPortIndexInput;
+
+-        for (OMX_U32 index = 0; index <= kMaxIndicesToCheck; ++index) {
++        // MT8695 lists AVC High 4.2 at index 47 and returns NoMore at 48.
++        const OMX_U32 maxProfileIndex = !isEncoder && !strcmp(name, "OMX.MTK.VIDEO.DECODER.AVC")
++                ? 48 : kMaxIndicesToCheck;
++        for (OMX_U32 index = 0; index <= maxProfileIndex; ++index) {
+             param.nProfileIndex = index;
+             status_t err = omxNode->getParameter(
+                     OMX_IndexParamVideoProfileLevelQuerySupported,
+@@ -9070,7 +9073,7 @@ status_t ACodec::queryCapabilities(
+                 }
+             }
+
+-            if (index == kMaxIndicesToCheck) {
++            if (index == maxProfileIndex) {
+                 ALOGW("[%s] stopping checking profiles after %u: %x/%x",
+                         name, index,
+                         param.eProfile, param.eLevel);

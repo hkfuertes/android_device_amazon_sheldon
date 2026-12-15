@@ -398,3 +398,29 @@ adb -s G071CQ1560161WEV shell 'test "$(getprop sys.boot_completed)" = 1 && test 
 - Reproducción: tanto `181148` como `dec15.v2MaXy` registran `[OMX.MTK.VIDEO.DECODER.AVC] stopping checking profiles after 32: 8/1`. `frameworks/av/media/libstagefright/ACodec.cpp:9052` corta en el índice 32 inclusive. `8/1` en `OMX_Video.h` es High nivel 1. `MediaCodecInfo.cpp:128` elimina duplicados, por lo que contar entradas públicas no descarta truncamiento. `MediaCodecList.cpp:516` filtra por perfil/nivel si se solicitan. No basta con editar `media_codecs_mediatek_video.xml`.
 - Compilado, no ejecutado: `/mnt/DATA/los-build/los20-v2/omx-investigation/omx-avc-profiles` (fuente al lado). Consulta directamente el OMX no seguro, índices 0–63 o hasta error. Si aparece High 4.2 (`8/2000`) después del 32, ampliar solo la consulta de capacidades de ese componente y comprobar la selección automática con MovieBench. No anunciar perfiles inventados.
 - Captura: scrcpy 5.0.1 oficial usa `MediaCodec.createInputSurface()` (`SurfaceEncoder.java:128`). Valorar primero si el HWC admite pantallas virtuales y conversión a YUV: `ro.surface_flinger.force_hwc_copy_for_virtual_displays` no tiene efecto en el camino GPU de `VirtualDisplaySurface.cpp:135`. Alternativa: interponer la conversión en la superficie de entrada de MediaCodec para MTK AVC. La vía Java/JNI cubriría scrcpy, no `screenrecord` nativo; una vía común requeriría manejar buffers y sincronización en Stagefright. Evitar doble conversión de CarPlay y excluir contenido protegido. El prototipo usa recursos globales y `exit(2)` ante fallos: hace falta estado por sesión y retorno seguro a la ruta original. Los 60 fps se midieron solo a 800×480 con nuestro servidor. Sin cambios en framework ni kernel.
+
+### 15 de diciembre — comprobación en G071 con dummy
+
+- `omx-investigation/probe.log`: el decodificador MTK AVC no seguro devuelve High nivel 1 en el índice 32, High 4.2 en el 47 (`8/2000`) y termina en el 48. Confirmado el truncamiento. Pendiente ampliar la enumeración en ACodec y validar la selección automática.
+- `omx-investigation/hwc-sf.log`: con pantallas virtuales HAL habilitadas temporalmente, `screenrecord` a 800×480 obtiene `createVirtualDisplay failed ... Unsupported (8)` y vuelve a GPU. La propiedad `force_hwc_copy_for_virtual_displays` no se cambió: no se alcanza esa ruta. Restaurado el estado de SurfaceFlinger; sin reinicio, flasheo ni activación de CarPlay.
+
+### 15 de diciembre — MediaCodec y scrcpy oficial
+
+En un árbol limpio de LOS20, además de preparar el JAR de CarPlay y aplicar el parche de VENC, ejecutar **una vez** desde la raíz de LOS antes de compilar el producto phone:
+
+```sh
+git -C frameworks/av apply "$PWD/device/amazon/sheldon/carplay/0002-mt8695-avc-high.patch"
+git -C frameworks/base apply "$PWD/device/amazon/sheldon/carplay/0003-sheldon-scrcpy-gpu.patch"
+```
+
+- `0002` amplía la consulta de perfiles hasta el índice 48 únicamente para `OMX.MTK.VIDEO.DECODER.AVC` no seguro. Android sigue usando las respuestas reales del componente. Para validar después de instalar: repetir MovieBench High 4.2 a 1080p60 sin forzar decodificador y comprobar el nombre del codec y los descartes.
+- `0003` interpone SurfaceTexture → GE8300 → ImageWriter YV12 en `MediaCodec.createInputSurface()` para el servidor de scrcpy en `/data/local/tmp/scrcpy-server.jar` como shell/root, AVC MTK, ancho múltiplo de 32 y alto par. No modifica `screenrecord` nativo, otras apps ni la captura de CarPlay, que tiene su propio control de IDR. El JNI compartido usa estado por hilo y devuelve excepciones en lugar de `exit(2)`. Si la inicialización de GPU falla, se devuelve la superficie original.
+- Prueba pendiente con scrcpy oficial: buscar `SheldonGpu: MTK GPU YV12` en logcat y medir FPS y colores con movimiento. Comparar con `adb shell setprop debug.sheldon.scrcpy_gpu 0` y volver a lanzar scrcpy. `1` vuelve a activar la conversión; la propiedad no persiste al reiniciar. No extrapolar los 60 fps de la prueba de CarPlay a otras resoluciones.
+- Build `media-accel/lineage-20.0-20261215-UNOFFICIAL-sheldon_phone.zip`, SHA256 `30ce85d1f3244346d2c3d2f1df1338ece7f82830995deeaa5e73bf7cfd35585e`, 589146190 bytes. `media-accel/verify.py` comprobó CRC, kernel sin trazas VENC, bibliotecas y DEX del framework, ambos juegos de símbolos JNI, daemon, JAR, init, SheldonProvision, submix AOSP y módulos dentro de los bloques de la OTA. Comprobación de la imagen antes de instalar.
+
+### 15 de diciembre — media-accel instalada y probada en G071
+
+- `media-accel/flash.BCDVt7`: sideload de la ROM `30ce85d1…585e` y del ZIP de adb, sin wipe. RC=0 y amonet OK. Arranque con dummy, `hdmi=0 cec_hdmi=1`, USB adb, las tres bibliotecas coinciden con la build.
+- `media-accel/results`: servidor original de scrcpy 5.0.1 de `24b0830`, sin parche ni selección explícita de encoder, vídeo AVC por ADB. Mapa animado a 800×480 durante 30 s: GPU 1801 fotogramas consecutivos únicos (59,93 fps según PTS), sin GPU 739 únicos (24,96 fps según PTS). Con GPU, 0 de 6314 muestras de color con error >12. Ambos usan el encoder MTK. Sin prueba de audio, cliente gráfico ni AirPlay en este ensayo.
+- `high60`: MovieBench/MediaPlayer eligió automáticamente `OMX.MTK.VIDEO.DECODER.AVC` para High 4.2 a 1080p60. Reprodujo los 24 s en 24,16 s, 17 descartes del reproductor. En paralelo, scrcpy capturó 1388 de 1440 contadores únicos, incluidos el primero y el último. La lectura del banco agotó su espera tras el último fotograma al quedarse la pantalla estática, no durante la reproducción.
+- Retirados APK de prueba y servidor temporal, restablecida la propiedad de depuración. VLC y vídeos siguen instalados. CarPlay habilitado pero inactivo con dummy, `screen_off=0` para la siguiente prueba en el coche.

@@ -149,8 +149,11 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
 
     tx.record().await?;
     eprintln!("session +{} ms: RECORD complete, {w}x{h}@{fps}", started.elapsed().as_millis());
-    // Start the encoder alongside the mic, but don't claim the car display until we have an IDR.
-    let mut capture_job = tokio::task::spawn_blocking(move || capture(w, h, fps));
+    // November ordering: claim both resources before starting Android capture.
+    let mut modes = ResourceController::from_change_modes(&info.modes);
+    take_screen_and_audio(&mut modes);
+    tx.assert_modes(modes.serialize_to_state()).await?;
+    eprintln!("session +{} ms: initial screen and audio modes sent", started.elapsed().as_millis());
 
     // Android -> car audio. MainAudio stays open all session:
     //   Media 48k stereo normally; Telephony 24k mono duplex (car mic -> Android) while an Android app records.
@@ -168,30 +171,11 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
         }
     };
     let mic_in = mic.as_ref().map(|m| m.stdin.clone());
-    // CatPlay suppresses /feedback while idle. Start MainAudio immediately, as in November,
-    // but keep the car's UI visible until there is an actual picture to send.
-    let mut modes = ResourceController::from_change_modes(&info.modes);
-    take_resources(&mut modes, false);
-    tx.assert_modes(modes.serialize_to_state()).await?;
     let mut audio = open_audio(&*tx, false, &sink, &audio_on, None).await;
     eprintln!("session +{} ms: early audio SETUP={}", started.elapsed().as_millis(), audio.is_some());
 
-    // RequestUI can arrive before Android has even started scrcpy. Keep other events in order.
-    let mut pending = std::collections::VecDeque::new();
-    let (mut android, video_sock, mut audio_sock, first_config, first_key) = loop {
-        tokio::select! {
-            result = &mut capture_job => break result??,
-            Some(mut cmd) = tx.pop_command(), if pending.len() < 16 => {
-                if matches!(cmd.command(), CarCommand::RequestUI(_)) {
-                    cmd.respond_ok();
-                    eprintln!("session +{} ms: early RequestUI ACK", started.elapsed().as_millis());
-                } else {
-                    pending.push_back(cmd);
-                }
-            }
-        }
-    };
-    let proxy = &*tx;
+    let (mut android, video_sock, mut audio_sock, first_config, first_key) =
+        tokio::task::spawn_blocking(move || capture(w, h, fps)).await??;
     let mut vrx = video_packets(video_sock, first_key);
     // Drain PCM while RTSP is negotiating instead of replaying stale audio on connect.
     let mut audio_worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
@@ -219,9 +203,6 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
         }
     });
 
-    take_resources(&mut modes, true);
-    eprintln!("session +{} ms: asserting modes after first keyframe", started.elapsed().as_millis());
-    tx.assert_modes(modes.serialize_to_state()).await?;
     let mut retry_audio = tokio::time::interval(Duration::from_secs(3));
     retry_audio.tick().await;
 
@@ -258,7 +239,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                 voice.store(rec, Ordering::Relaxed);
                 audio = open_audio(&*tx, rec, &sink, &audio_on, if rec { mic_in.clone() } else { None }).await;
             }
-            cmd = async { if pending.is_empty() { proxy.pop_command().await } else { pending.pop_front() } } => {
+            cmd = tx.pop_command() => {
                 let Some(mut cmd) = cmd else { continue };
                 match cmd.command().clone() {
                     CarCommand::ChangeModes(req) => {
@@ -273,7 +254,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                     }
                     CarCommand::RequestUI(_) => {
                         eprintln!("session +{} ms: handling RequestUI", started.elapsed().as_millis());
-                        take_resources(&mut modes, true);
+                        take_screen_and_audio(&mut modes);
                         cmd.respond_ok();
                         tx.assert_modes(modes.serialize_to_state()).await?;
                     }
@@ -361,10 +342,9 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     }
 }
 
-fn take_resources(m: &mut ResourceController, video_ready: bool) {
+fn take_screen_and_audio(m: &mut ResourceController) {
     let p = ResourceTransferPriority::UserInitiated;
     for (r, id) in [(&mut m.screen, ResourceID::MainScreen), (&mut m.main_audio, ResourceID::MainAudio)] {
-        if !video_ready && id == ResourceID::MainScreen { continue; }
         if r.entity() != EntityEnum::Controller && r.can_take(p) {
             r.take_by_controller(&Resource::take(id, p, ResourceConstraint::Anytime, ResourceConstraint::Anytime));
         }

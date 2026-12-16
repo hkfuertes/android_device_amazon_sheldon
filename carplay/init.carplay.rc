@@ -1,65 +1,34 @@
-# CarPlay (sheldon as the iPhone). Off by default: it takes the only USB port away from adb.
-#   adb tcpip 5555; adb connect <ip>; adb shell setprop persist.vendor.carplay.enable 1
-# Logs: adb logcat -s catplay_android (logwrapper tag)
-
-# Don't present Android USB to the car for ~22 s before g_iphone. Leave FunctionFS
-# mounted until HDMI is known so a dummy can still recover normal USB at boot.
-on boot && property:persist.vendor.carplay.enable=1
-    setprop vendor.carplay.usb_pending 1
-    setprop sys.usb.config none
-
-on property:sys.usb.config=adb && property:vendor.carplay.usb_pending=1
-    setprop sys.usb.config none
-
-# Board policy, not session state. BatteryService treats UNKNOWN as powered.
-# Apply on upgrades too: SettingsProvider defaults only affect new installations.
-on property:sys.boot_completed=1
-    exec u:r:su:s0 shell shell -- /system/bin/cmd settings put global stay_on_while_plugged_in 7
-
-# MT8695 reports a dummy (HPD without sink power) as hdmi=0, cec_hdmi=1.
-# Only start CarPlay when both switches report unplugged.
-on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1
-    exec u:r:su:s0 root root -- /system/bin/sh -c "if grep -qx 0 /sys/class/switch/hdmi/state && grep -qx 0 /sys/class/switch/cec_hdmi/state; then setprop vendor.carplay.active 1; else setprop vendor.carplay.active 0; log -t CarPlay 'HDMI connected or unknown; keeping normal USB'; fi"
-
-on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.usb_pending=1
-    setprop vendor.carplay.active 0
-
-# Restore the normal boot configuration, not adb on devices where it was disabled.
-on property:vendor.carplay.active=0 && property:vendor.carplay.usb_pending=1
-    setprop vendor.carplay.usb_pending 0
-    setprop sys.usb.config ${persist.sys.usb.config:-none}
-
-on property:vendor.carplay.active=1
-    setprop vendor.carplay.usb_pending 0
+# CarPlay owns the only USB port whenever enabled, even with HDMI attached.
+# Leave it off for USB adb. TWRP can read /cache/carplay without mounting /data.
+on property:persist.vendor.carplay.enable=1
+    start vendor.carplay-log
     insmod /vendor/lib/modules/iap2_char.ko
     insmod /vendor/lib/modules/iap2_usb_bulk.ko
     insmod /vendor/lib/modules/iap2_scan.ko
     insmod /vendor/lib/modules/iap2_hid.ko
     insmod /vendor/lib/modules/g_iphone.ko
     insmod /vendor/lib/modules/hid-multitouch.ko
-    # g_iphone switches the mtu3 role through debugfs usb/<udc>/mode
     mount debugfs debugfs /sys/kernel/debug
     # MT8695 4.4: PORTSC, host reset and port-change IRQ only (not per-transfer logging).
     write /sys/kernel/debug/dynamic_debug/control "file xhci-hub.c line 1087 +p; file xhci-hub.c line 1255 +p; file xhci-ring.c line 1550 +p"
-    # the car's NCM link is IPv6 link-local only
     write /proc/sys/net/ipv6/conf/default/disable_ipv6 0
     mkdir /data/vendor/carplay 0700 root root
-    # Android policy routing has no "lookup main" rule, so connecting to the car's fe80::%usb0 gave
-    # ENETUNREACH. Send usb0-bound traffic to main (where the kernel puts the link-local route).
-    # ponytail: assumes the car NCM iface is usb0 (seen on the LG unit); add usb1 if another car differs
     exec u:r:su:s0 root root -- /system/bin/ip -6 rule del oif usb0 lookup main pref 5000
     exec u:r:su:s0 root root -- /system/bin/ip -6 rule add oif usb0 lookup main pref 5000
+    setprop vendor.carplay.active 1
+    setprop sys.usb.config none
 
-# Manual enable or Android switching USB back on. Rewriting 'none' would run
-# the stock teardown and our FunctionFS handoff a second time.
-on property:sys.usb.config=* && property:vendor.carplay.active=1
-    exec u:r:su:s0 root root -- /system/bin/sh -c "if ! getprop sys.usb.config | grep -qx none; then setprop sys.usb.config none; fi"
+# Reserve USB early, but wm and scrcpy need Android to be up.
+on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1
+    start vendor.catplay
 
-# runs after the stock "sys.usb.config=none" action (which stops adbd): without ep0, adbd is TCP only
-on property:sys.usb.config=none && property:vendor.carplay.active=1
+on property:sys.usb.config=adb && property:persist.vendor.carplay.enable=1
+    setprop sys.usb.config none
+
+# Runs after the stock teardown. Without FunctionFS, adbd is TCP only.
+on property:sys.usb.config=none && property:persist.vendor.carplay.enable=1
     umount /dev/usb-ffs/adb
     start adbd
-    start vendor.catplay
 
 on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.active=1
     stop vendor.catplay
@@ -68,14 +37,18 @@ on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.active=1
     write /sys/kernel/debug/dynamic_debug/control "file xhci-hub.c line 1087 -p; file xhci-hub.c line 1255 -p; file xhci-ring.c line 1550 -p"
     stop adbd
     mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
-    # ponytail: back to plain adb; UsbDeviceManager re-applies mtp etc. if the user had them
     setprop sys.usb.config adb
+    setprop vendor.carplay.active 0
+    stop vendor.carplay-log
+
+# Board policy, not session state. BatteryService treats UNKNOWN as powered.
+on property:sys.boot_completed=1
+    exec u:r:su:s0 shell shell -- /system/bin/cmd settings put global stay_on_while_plugged_in 7
 
 on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=0
     setprop vendor.carplay.active 0
 
-# wm overrides survive loss of USB power. The daemon sets the negotiated size on
-# connection; restore the native HDMI display after a dummy boot or manual stop.
+# wm overrides survive loss of USB power. Restore native HDMI when CarPlay is off.
 on property:sys.boot_completed=1 && property:vendor.carplay.active=0
     exec u:r:su:s0 shell shell -- /system/bin/sh -c "wm size reset; wm density reset"
 
@@ -84,6 +57,18 @@ service vendor.catplay /system/bin/logwrapper /system/bin/catplay_android
     group root
     seclabel u:r:su:s0
     disabled
+
+# Independent of the daemon: a crash or USB teardown must not lose the last events.
+on post-fs-data
+    mkdir /cache/carplay 0700 logd log
+
+service vendor.carplay-log /system/bin/sh /system/etc/carplay/log-recovery.sh
+    user logd
+    group log cache
+    seclabel u:r:su:s0
+    rlimit fsize 2097152 2097152
+    disabled
+    oneshot
 
 # audio test track (ponytail: drop once CarPlay audio is known-good). init's namespace has no /sdcard,
 # so write the lower fs as media_rw; MediaProvider picks it up on its next scan (worst case next boot).

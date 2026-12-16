@@ -11,6 +11,11 @@ on boot && property:persist.vendor.carplay.enable=1
 on property:sys.usb.config=adb && property:vendor.carplay.usb_pending=1
     setprop sys.usb.config none
 
+# Board policy, not session state. BatteryService treats UNKNOWN as powered.
+# Apply on upgrades too: SettingsProvider defaults only affect new installations.
+on property:sys.boot_completed=1
+    exec u:r:su:s0 shell shell -- /system/bin/cmd settings put global stay_on_while_plugged_in 7
+
 # MT8695 reports a dummy (HPD without sink power) as hdmi=0, cec_hdmi=1.
 # Only start CarPlay when both switches report unplugged.
 on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1

@@ -2,4 +2,12 @@
 <resources>
     <!-- Phone/touch UI needs the 3-button navigation bar (no TV remote Home). -->
     <bool name="config_showNavigationBar">true</bool>
+
+    <!-- No swipe screen on this mains-powered stick. A configured credential still wins. -->
+    <bool name="config_disableLockscreenByDefault">true</bool>
+    <bool name="config_dreamsSupported">false</bool>
+
+    <!-- Stay-on prevents sleep, but DIM still applies min(brightness - amount, cap). -->
+    <item name="config_screenBrightnessMinimumDimAmountFloat" format="float" type="dimen">0.0</item>
+    <item name="config_screenBrightnessDimFloat" format="float" type="dimen">1.0</item>
 </resources>

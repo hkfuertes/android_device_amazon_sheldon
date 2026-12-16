@@ -522,9 +522,7 @@ impl Android {
         // car screen is landscape: portrait-only apps get letterboxed instead of rotating the display
         sh(&["wm", "user-rotation", "lock", "0"]);
         sh(&["wm", "set-ignore-orientation-request", "true"]);
-        // Equivalent to svc power stayon true (AC | USB | wireless), without starting a JVM.
         sh(&["input", "keyevent", "KEYCODE_WAKEUP"]);
-        sh(&["cmd", "settings", "put", "global", "stay_on_while_plugged_in", "7"]);
 
         let mut cmd = Command::new("/system/bin/app_process");
         cmd.env("CLASSPATH", std::env::var("CATPLAY_SCRCPY_JAR").unwrap_or(SCRCPY_JAR.into())).args([
@@ -586,7 +584,6 @@ impl Drop for Android {
         sh(&["wm", "density", "reset"]);
         sh(&["wm", "set-ignore-orientation-request", "false"]);
         sh(&["wm", "user-rotation", "free"]);
-        sh(&["cmd", "settings", "put", "global", "stay_on_while_plugged_in", "0"]);
     }
 }
 
@@ -610,10 +607,10 @@ fn night_mode(on: bool) {
     thread::spawn(move || sh(&["cmd", "uimode", "night", if on { "yes" } else { "no" }]));
 }
 
-/// Skip the unused HDMI composition in the car. persist.vendor.carplay.screen_off=0 keeps it on.
+/// Opt in to skipping unused HDMI composition in the car.
 /// ponytail: if the daemon dies mid-session the panel stays off until the next sleep/wake.
 fn screen(on: bool) {
-    if prop("persist.vendor.carplay.screen_off", "1") != "1" {
+    if prop("persist.vendor.carplay.screen_off", "0") != "1" {
         return;
     }
     let mut cmd = Command::new("/system/bin/app_process");

@@ -103,8 +103,8 @@ TARGET_VENDOR_PROP += $(DEVICE_PATH)/vendor.prop
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/rootdir/etc/fstab.mt8695
 TARGET_OTA_ASSERT_DEVICE := sheldon,sheldonp
 
-# Keep the original tablet's two-pane layout.
-TARGET_SCREEN_DENSITY := $(if $(filter lineage_sheldon_tab,$(TARGET_PRODUCT)),240,320)
+# Tablet two-pane layout and the car's headless 720p bootstrap mode.
+TARGET_SCREEN_DENSITY := $(if $(filter lineage_sheldon_tab lineage_sheldon_car,$(TARGET_PRODUCT)),240,320)
 
 ifneq ($(filter lineage_sheldon_car lineage_sheldon_phone,$(TARGET_PRODUCT)),)
 TARGET_KERNEL_EXT_MODULE_ROOT := device/amazon/sheldon/carplay
@@ -112,6 +112,7 @@ TARGET_KERNEL_EXT_MODULES := g_iphone:kbuild hid_multitouch:kbuild
 endif
 
 ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
+BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/carplay/headless/sepolicy
 BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/carplay/magisk/boot.mk
 BOARD_COPY_BOOT_IMAGE_TO_TARGET_FILES := true
 endif

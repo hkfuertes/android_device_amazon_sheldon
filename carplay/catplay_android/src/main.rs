@@ -44,7 +44,6 @@ use catplay_util::{EventReconciler, EventSleeper};
 use log::{error, info, warn};
 use tokio::sync::mpsc;
 
-mod boot;
 mod display;
 
 type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -146,7 +145,9 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
 
     let mut night = *info.night_mode.clone().unwrap_or_default();
     let early = prop("sys.boot_completed", "0") != "1";
-    let mut splash = if early { boot::Boot::new(w, h) } else { None };
+    let native = display::gpu_compatible(w, h)
+        && prop("ro.product.system.name", "") == "lineage_sheldon_car"
+        && prop("persist.vendor.carplay.encoder", "").is_empty();
 
     let mut hid = HashMap::new();
     for dev in &info.hid_devices {
@@ -178,14 +179,34 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     eprintln!("session +{} ms: early audio SETUP={}", started.elapsed().as_millis(), audio.is_some());
 
     // Keep serving RTSP, screen and audio while Android services come up.
+    let (video_tx, mut video_rx) = mpsc::channel(1);
     let ready = async move {
+        // Start SurfaceFlinger capture before framework services. Never wait for
+        // the encoder on the RTSP thread. Keep the same producer after boot.
+        let mut live = false;
+        if native {
+            match tokio::task::spawn_blocking(move || NativeVideo::start(w, h, fps)).await? {
+                Ok(video) => {
+                    video_tx.send(video).await.map_err(|_| "session closed")?;
+                    live = true;
+                }
+                Err(e) => warn!("native startup failed, using scrcpy after boot: {e}"),
+            }
+        }
         while early && prop("sys.boot_completed", "0") != "1" {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || -> Res<_> {
             let mic = MicHelper::start().inspect_err(|e| warn!("car mic helper unavailable: {e}")).ok();
-            capture(w, h, fps).map(|capture| (mic, capture))
-        }).await
+            if live {
+                let capture = Android::start(w, h, fps, "audio-only")?;
+                let audio = capture.connect()?;
+                Ok((mic, capture, audio, None))
+            } else {
+                let (capture, video, audio, config, key) = capture(w, h, fps)?;
+                Ok((mic, capture, audio, Some((video, config, key))))
+            }
+        }).await?
     };
     tokio::pin!(ready);
     let mut android: Option<Android> = None;
@@ -193,10 +214,11 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     let mut rec_rx = mpsc::channel(1).1;
     let mut vrx = mpsc::channel(1).1;
     let mut audio_worker = tokio::task::JoinSet::new();
+    // The encoder can deliver its IDR well before AudioRecord's first PCM.
+    // Keep the RTP clock running, including ticks missed during screen SETUP.
     let mut silence = tokio::time::interval(Duration::from_millis(20));
-    silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut animation = tokio::time::interval(Duration::from_millis(333));
-    animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let pcm_ready = Arc::new(AtomicBool::new(false));
+    let mut native_video: Option<NativeVideo> = None;
 
     let mut retry_audio = tokio::time::interval(Duration::from_secs(3));
     retry_audio.tick().await;
@@ -204,16 +226,17 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     let closed = tx.closed();
     tokio::pin!(closed);
     let mut screen: Option<TeardownGuard<ScreenTransmitProxy>> = None;
-    let mut sps_pps = splash.as_ref().map(|b| b.config.to_vec()).unwrap_or_default();
+    let mut sps_pps = Vec::new();
     let mut need_key = true;
 
     loop {
         // Same ordering as catplay c2a: modesChanged before screen SETUP, TEARDOWN before modesChanged.
         let own_screen = modes.screen.entity() == EntityEnum::Controller;
-        if own_screen && screen.is_none() && (splash.is_some() || android.is_some()) {
+        if own_screen && screen.is_none() && !sps_pps.is_empty() {
             screen = Some(tx.setup_screen(Duration::from_millis(25)).await?);
             eprintln!("session +{} ms: screen SETUP complete", started.elapsed().as_millis());
             need_key = true;
+            if let Some(video) = &mut native_video { video.command(b'K')?; }
         } else if !own_screen && screen.is_some() {
             info!("screen TEARDOWN (car took the screen)");
             drop(screen.take());
@@ -226,29 +249,41 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
             result = audio_worker.join_next(), if !audio_worker.is_empty() => {
                 return Err(format!("audio capture stopped: {result:?}").into());
             }
-            _ = silence.tick(), if android.is_none() => {
+            _ = silence.tick(), if !pcm_ready.load(Ordering::Relaxed) => {
                 if audio_on.load(Ordering::Relaxed) {
                     if let Some(s) = sink.lock().unwrap().as_mut() {
-                        s.write(&[0; 1920]); // 20 ms of 48 kHz stereo
+                        if !pcm_ready.load(Ordering::Relaxed) {
+                            s.write(&[0; 1920]); // 20 ms of 48 kHz stereo
+                        }
                     }
                 }
             }
+            Some((mut process, video, config, key)) = video_rx.recv(), if native_video.is_none() => {
+                if android.is_some() { process.command(b'P')?; }
+                native_video = Some(process);
+                sps_pps = config.data;
+                vrx = video_packets(video, key);
+                eprintln!("session +{} ms: native video ready", started.elapsed().as_millis());
+            }
             result = &mut ready, if android.is_none() => {
-                let (helper, (capture, video, audio_sock, config, key)) = result??;
+                let (helper, capture, audio_sock, fallback) = result?;
                 android = Some(capture);
                 if let Some((helper, rx)) = helper {
                     mic = Some(helper);
                     rec_rx = rx;
                 }
                 night_mode(night);
-                // Replace SPS/PPS and first IDR together, without tearing down the screen.
-                splash = None;
-                sps_pps = config.data;
-                need_key = true;
-                vrx = video_packets(video, key);
-                eprintln!("session +{} ms: Android video ready", started.elapsed().as_millis());
+                if let Some((video, config, key)) = fallback {
+                    sps_pps = config.data;
+                    vrx = video_packets(video, key);
+                } else if let Some(video) = &mut native_video {
+                    // wm size changed the logical source rectangle, not the encoder.
+                    video.command(b'P')?;
+                }
+                eprintln!("session +{} ms: Android ready", started.elapsed().as_millis());
                 let (gain, voice, sink, on) = (gain.clone(), voice.clone(), sink.clone(), audio_on.clone());
-                audio_worker.spawn_blocking(move || forward_pcm(audio_sock, gain, voice, sink, on));
+                let pcm_ready = pcm_ready.clone();
+                audio_worker.spawn_blocking(move || forward_pcm(audio_sock, gain, voice, sink, on, pcm_ready));
             }
             _ = retry_audio.tick(), if audio.is_none() => {
                 let rec = voice.load(Ordering::Relaxed);
@@ -288,7 +323,9 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                     }
                     CarCommand::ForceKeyFrame(_) => {
                         need_key = true;
-                        if let Some(stdin) = android.as_mut().and_then(|a| a.scrcpy.stdin.as_mut()) {
+                        if let Some(video) = &mut native_video {
+                            video.command(b'K')?;
+                        } else if let Some(stdin) = android.as_mut().and_then(|a| a.scrcpy.stdin.as_mut()) {
                             stdin.write_all(b"K")?;
                         }
                         cmd.respond_ok();
@@ -320,14 +357,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                     }
                 }
             }
-            pkt = async {
-                if let Some(boot) = splash.as_mut() {
-                    animation.tick().await;
-                    Some(Packet { config: false, key: true, data: boot.frame() })
-                } else {
-                    vrx.recv().await
-                }
-            }, if splash.is_some() || android.is_some() => {
+            pkt = vrx.recv(), if !sps_pps.is_empty() => {
                 let p = pkt.ok_or("video stream ended")?;
                 if p.config {
                     sps_pps = p.data;
@@ -358,7 +388,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                 match s.push_frame(frame).await {
                     Ok(()) => {
                         if need_key {
-                            let source = if android.is_some() { "Android" } else { "splash" };
+                            let source = if android.is_some() { "Android" } else { "early SurfaceFlinger" };
                             eprintln!("session +{} ms: keyframe queued ({source})", started.elapsed().as_millis());
                         }
                         need_key = false;
@@ -388,6 +418,7 @@ fn forward_pcm(
     voice: Arc<AtomicBool>,
     sink: Arc<Mutex<Option<AudioSinkBox<i16>>>>,
     on: Arc<AtomicBool>,
+    pcm_ready: Arc<AtomicBool>,
 ) -> io::Result<()> {
     let mut pcm = Vec::new();
     let mut meter = Meter::new("to car");
@@ -409,6 +440,7 @@ fn forward_pcm(
         meter.feed(&pcm);
         if let Some(s) = sink.lock().unwrap().as_mut() {
             s.write(&pcm);
+            if !pcm.is_empty() { pcm_ready.store(true, Ordering::Relaxed); }
         }
     }
 }
@@ -550,6 +582,46 @@ impl AudioRecorder for Recorder {
     }
 }
 
+fn first_frame(video: &mut UnixStream) -> Res<(Packet, Packet)> {
+    video.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let config = read_packet(video)?;
+    if !config.config || config.data.is_empty() {
+        return Err("missing SPS/PPS".into());
+    }
+    let key = read_packet(video)?;
+    if key.config || !key.key || key.data.is_empty() {
+        return Err("expected first H.264 keyframe".into());
+    }
+    video.set_read_timeout(None)?;
+    Ok((config, key))
+}
+
+struct NativeVideo(Child);
+
+impl NativeVideo {
+    fn start(w: u32, h: u32, fps: u32) -> Res<(Self, UnixStream, Packet, Packet)> {
+        let (mut video, output) = UnixStream::pair()?;
+        let mut cmd = Command::new("/system/bin/carplay-video");
+        cmd.args([w.to_string(), h.to_string(), fps.to_string(), prop("persist.vendor.carplay.bitrate", "8000000")])
+            .stdin(Stdio::piped()).stdout(std::os::fd::OwnedFd::from(output));
+        as_shell(&mut cmd);
+        let process = Self(cmd.spawn()?);
+        let (config, key) = first_frame(&mut video)?;
+        Ok((process, video, config, key))
+    }
+
+    fn command(&mut self, key: u8) -> io::Result<()> {
+        self.0.stdin.as_mut().unwrap().write_all(&[key])
+    }
+}
+
+impl Drop for NativeVideo {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Android side: display sized like the car, scrcpy-server running as shell.
 struct Android {
     scrcpy: Child,
@@ -593,7 +665,9 @@ impl Android {
         ]);
         as_shell(&mut cmd);
         cmd.env("SHELDON_SIZE", size).env_remove("SHELDON_GPU");
-        if encoder == "gpu" {
+        if encoder == "audio-only" {
+            cmd.arg("video=false");
+        } else if encoder == "gpu" {
             let lib = std::env::var("CATPLAY_CAPTURE_LIB").unwrap_or("/system/lib/libcarplay_gpu.so".into());
             cmd.env("SHELDON_GPU", lib).stdin(Stdio::piped()).arg("video_encoder=OMX.MTK.VIDEO.ENCODER.AVC");
         } else if !encoder.is_empty() {
@@ -702,16 +776,7 @@ fn capture(w: u32, h: u32, fps: u32) -> Res<(Android, UnixStream, UnixStream, Pa
         let init = (|| -> Res<_> {
             let mut video = android.connect()?;
             let audio = android.connect()?;
-            video.set_read_timeout(Some(Duration::from_secs(5)))?;
-            let config = read_packet(&mut video)?;
-            if !config.config || config.data.is_empty() {
-                return Err("missing SPS/PPS".into());
-            }
-            let key = read_packet(&mut video)?;
-            if key.config || !key.key || key.data.is_empty() {
-                return Err("expected first H.264 keyframe".into());
-            }
-            video.set_read_timeout(None)?;
+            let (config, key) = first_frame(&mut video)?;
             Ok((video, audio, config, key))
         })();
         match init {

@@ -1,4 +1,5 @@
 // Each encoder owns one GL thread. Never terminate the caller on driver errors.
+#include "gpu.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl31.h>
@@ -21,7 +22,7 @@ static thread_local PFNEGLCREATEIMAGEKHRPROC createImage;
 static thread_local PFNEGLDESTROYIMAGEKHRPROC destroyImage;
 static thread_local PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bindImage;
 
-static void release() {
+void gpuRelease() {
     if (!display) return;
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (surface) eglDestroySurface(display, surface);
@@ -47,7 +48,7 @@ static GLuint compile(GLenum type, const char* src) {
     return shader;
 }
 
-static jint init(jint width, jint height) {
+int gpuInit(int width, int height) {
     display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     CHECK(eglInitialize(display, nullptr, nullptr));
     EGLConfig cfg;
@@ -107,8 +108,7 @@ void main() {
     return input;
 }
 
-static bool render(JNIEnv* env, jobject dst, jfloatArray matrix) {
-    auto buffer = AHardwareBuffer_fromHardwareBuffer(env, dst);
+bool gpuRender(AHardwareBuffer* buffer, const float* matrix) {
     CHECK(buffer);
     auto image = createImage(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, nativeBuffer(buffer), nullptr);
     CHECK(image != EGL_NO_IMAGE_KHR);
@@ -121,9 +121,7 @@ static bool render(JNIEnv* env, jobject dst, jfloatArray matrix) {
     CHECK(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
     CHECK(glGetError() == GL_NO_ERROR);
     if (!matrix) return true; // Preflight YV12 before a producer has queued any input.
-    float mat[16];
-    env->GetFloatArrayRegion(matrix, 0, 16, mat);
-    glUniformMatrix4fv(transform, 1, GL_FALSE, mat);
+    glUniformMatrix4fv(transform, 1, GL_FALSE, matrix);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     CHECK(glGetError() == GL_NO_ERROR);
     // ImageWriter won't wait for this GL context. Finish before handing the image to the codec.
@@ -132,22 +130,25 @@ static bool render(JNIEnv* env, jobject dst, jfloatArray matrix) {
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_android_media_SheldonGpu_init(JNIEnv* env, jclass, jint w, jint h) {
-    jint input = init(w, h);
+    jint input = gpuInit(w, h);
     if (!input) {
-        release();
+        gpuRelease();
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "GPU init failed");
     }
     return input;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_android_media_SheldonGpu_render(JNIEnv* env, jclass, jobject dst, jfloatArray matrix) {
-    if (!render(env, dst, matrix) && !env->ExceptionCheck()) {
+    float mat[16];
+    if (matrix) env->GetFloatArrayRegion(matrix, 0, 16, mat);
+    if (env->ExceptionCheck()) return;
+    if (!gpuRender(AHardwareBuffer_fromHardwareBuffer(env, dst), matrix ? mat : nullptr) && !env->ExceptionCheck()) {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "GPU render failed");
     }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_android_media_SheldonGpu_release(JNIEnv*, jclass) {
-    release();
+    gpuRelease();
 }
 
 // The CarPlay server runs in a separate app_process and controls IDR requests itself.
@@ -160,5 +161,5 @@ extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_render(JN
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_genymobile_scrcpy_video_Gpu_release(JNIEnv*, jclass) {
-    release();
+    gpuRelease();
 }

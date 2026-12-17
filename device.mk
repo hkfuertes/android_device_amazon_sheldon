@@ -84,10 +84,14 @@ PRODUCT_SUPPORTS_CAMERA := false
 PRODUCT_CHARACTERISTICS := tv
 
 # Display
+ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
+PRODUCT_PACKAGES += sheldon-headless-composer
+else
+PRODUCT_PACKAGES += android.hardware.graphics.composer@2.1-service
+endif
 PRODUCT_PACKAGES += \
     android.hardware.graphics.allocator@2.0-service \
     android.hardware.graphics.allocator@2.0-impl \
-    android.hardware.graphics.composer@2.1-service \
     android.hardware.graphics.mapper@2.0-impl \
     android.hardware.memtrack@1.0-service \
     android.hardware.memtrack@1.0-impl

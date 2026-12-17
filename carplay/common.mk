@@ -1,10 +1,10 @@
-# Shared touch UI and CarPlay payload. Included by the phone and car products.
+# Touch UI and USB role-switch payload for lineage_sheldon_car.
 PRODUCT_DEVICE := sheldon
 PRODUCT_MANUFACTURER := Amzn
 PRODUCT_BRAND := Fire
 PRODUCT_MODEL := Fire TV Stick
 
-# Phone UI overrides — device.mk sets tv/tvdpi for the TV product
+# Override device.mk's TV defaults for the touch UI.
 PRODUCT_CHARACTERISTICS := default
 PRODUCT_AAPT_PREF_CONFIG := xhdpi
 

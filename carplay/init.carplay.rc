@@ -15,12 +15,12 @@ on property:persist.vendor.carplay.enable=1
     setprop vendor.carplay.active 1
     setprop sys.usb.config none
 
-# Lite negotiates while Android boots. Wait for the gadget release; the daemon
+# Negotiate while Android boots. Wait for the gadget release; the daemon
 # defers all framework clients (mic, wm, scrcpy) until boot_completed.
 on property:vendor.carplay.active=1 && property:sys.usb.config=none && property:persist.vendor.carplay.enable=1 && property:ro.product.system.name=lineage_sheldon_car
     start vendor.catplay
 
-# Normal phone start and idempotent fallback for Lite.
+# Idempotent fallback if the early start was missed.
 on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1
     start vendor.catplay
 

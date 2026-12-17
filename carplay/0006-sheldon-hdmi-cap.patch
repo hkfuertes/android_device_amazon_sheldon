@@ -1,0 +1,19 @@
+Subject: [PATCH] mt8695: expose HDMI hotplug without requiring sink power
+
+A passive HDMI cap asserts HPD but not PORD. The boot path folds that
+combination into NO_DEVICE, and a headless compositor never powers the
+stock HDMI composer on. Cache HPD while the driver can access its clocks.
+
+diff --git a/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmi_drv.c b/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmi_drv.c
+--- a/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmi_drv.c
++++ b/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmi_drv.c
+@@ -188,3 +188,5 @@
+ unsigned char hdmi_is_boot_time;
+ static unsigned hdmi_port_status_in_boot = 0xff;
++static unsigned sheldon_hpd;
++module_param(sheldon_hpd, uint, 0444);
+ unsigned char check_plugin_switch_resolution = 0xff;
+@@ -1955,2 +1957,3 @@
+ 	port_hpd_value = hdmi_get_port_hpd_value();
++	sheldon_hpd = !!(port_hpd_value & STATUS_HTPLG);
+ 	TX_DEF_LOG("[port]hdmi_hotplugstate = %d, hpd_port = %d, L:%d\n",

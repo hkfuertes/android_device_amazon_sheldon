@@ -20,6 +20,7 @@ PRODUCT_PACKAGES += CarplayMic CarPlaySettings libcarplay_gpu
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/carplay/prebuilt/catplay_android:$(TARGET_COPY_OUT_SYSTEM)/bin/catplay_android \
     $(LOCAL_PATH)/carplay/prebuilt/scrcpy-sheldon.jar:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/scrcpy-server.jar \
+    $(LOCAL_PATH)/carplay/defaults.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/defaults.sh \
     $(LOCAL_PATH)/carplay/init.carplay.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/carplay.rc \
     $(LOCAL_PATH)/carplay/Vendor_1209_Product_ca7a.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_1209_Product_ca7a.idc
 

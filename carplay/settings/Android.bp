@@ -1,10 +1,7 @@
-// CarPlay on/off: switch in Settings > Connected devices + Quick Settings tile.
-// Both just flip persist.vendor.carplay.enable (init.carplay.rc does the rest).
+// Keep the package identity for the existing one-time submix volume migration.
 android_app {
     name: "CarPlaySettings",
     srcs: ["src/**/*.java"],
-    resource_dirs: ["res"],
-    static_libs: ["SettingsLibTile"],
-    platform_apis: true, // SystemProperties.set
+    platform_apis: true,
     certificate: "platform",
 }

@@ -1,0 +1,23 @@
+Subject: [PATCH] SystemUI: hide the built-in battery meter on mains-only Sheldon
+
+The shade explicitly ignores icon_blacklist. Keep its view and controller
+for layout and attachment callbacks, but never show the meter. Bluetooth
+accessory batteries and the framework BatteryService are unaffected.
+
+diff --git a/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java b/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java
+--- a/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java
++++ b/packages/SystemUI/src/com/android/systemui/battery/BatteryMeterView.java
+@@ -64,2 +64,6 @@
+ public class BatteryMeterView extends LinearLayout implements DarkReceiver {
++    @Override
++    public void setVisibility(int visibility) {
++        super.setVisibility(GONE);
++    }
+ 
+@@ -108,5 +112,6 @@
+     public BatteryMeterView(Context context, AttributeSet attrs, int defStyle) {
+         super(context, attrs, defStyle);
++        setVisibility(GONE);
+ 
+         setOrientation(LinearLayout.HORIZONTAL);
+         setGravity(Gravity.CENTER_VERTICAL | Gravity.START);

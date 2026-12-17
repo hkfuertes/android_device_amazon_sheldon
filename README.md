@@ -11,7 +11,10 @@ Android app is separate from this USB transport.
 
 **Car userdebug is a lab image:** it includes Magisk and unauthenticated root
 ADB, potentially on TCP 5555. Keep it off untrusted networks. CarPlay takes
-over the USB port by default. Keep recovery access available.
+over the USB port by default. For PC setup, attach an HDMI dummy before
+powering on and connect via USB with `scrcpy`. The dummy selects USB ADB, not
+HDMI output. Remove it and power-cycle to return to CarPlay. Keep recovery
+access available.
 
 ## Build
 
@@ -43,7 +46,7 @@ mka bacon -j8
 ### Car
 
 Before sourcing `envsetup.sh`, provide JDK 17 and Android SDK 36 with build-tools
-36.0.0 (`ANDROID_HOME`). The preparation script applies `carplay/0001`–`0005`
+36.0.0 (`ANDROID_HOME`). The preparation script applies `carplay/0001`–`0007`
 and builds the patched scrcpy server for audio and fallback capture. The ARM32
 CatPlay daemon is already included. Run preparation again after a sync.
 

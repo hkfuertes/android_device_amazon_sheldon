@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-m := dwc2_bench.o
+dwc2_bench-y := core.o core_intr.o platform.o drd.o params.o hcd.o hcd_intr.o hcd_queue.o hcd_ddma.o gadget.o debugfs.o

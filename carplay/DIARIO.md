@@ -1,5 +1,7 @@
 # Diario — CarPlay como display (rama `lineage-20.0-carplay`)
 
+**Rebuilding the physical test bench?** Start with the [Pi 3A+ setup guide](bench/README.md) or the [repository skill](../.agents/skills/sheldon-carplay-bench/SKILL.md). The entries below describe past experiments, not installation instructions.
+
 Objetivo: el Fire TV Stick (sheldon, LOS 20, kernel 4.4.302 arm32) se presenta al coche como
 iPhone por USB (g_iphone) y emite la pantalla de Android (H.264), recibe touch y audio en
 ambos sentidos vía el lado TX de catplay. Sin MFi local: el coche se autentica, nosotros no.

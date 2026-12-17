@@ -1,0 +1,8 @@
+/dts-v1/;
+/plugin/;
+
+// Apply after dtoverlay=dwc2,dr_mode=otg. No ID pin changes on the Type-A socket.
+&usb {
+    usb-role-switch;
+    role-switch-default-mode = "host";
+};

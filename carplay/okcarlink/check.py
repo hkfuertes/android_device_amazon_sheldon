@@ -11,7 +11,9 @@ here = Path(__file__).resolve().parent
 for name, rc in [('catplay', here.parent/'init.carplay.rc'), ('okcarlink', here/'init.rc')]:
     for block in rc.read_text().split('\non '):
         if '    start vendor.' + name in block:
-            assert 'property:vendor.carplay.driver=' + name in block.splitlines()[0]
+            trigger = block.splitlines()[0]
+            assert 'property:vendor.carplay.driver=' + name in trigger
+            assert 'property:vendor.carplay.active=1' in trigger
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -30,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (g/a).write_text('original\n')
     # Simulate configfs virtual attributes and fail just after binding the UDC.
     mocks = '''
-getprop() { case $1 in vendor.carplay.driver) echo okcarlink;; *) echo none;; esac; }
+getprop() { case $1 in vendor.carplay.active) echo 1;; vendor.carplay.driver) echo okcarlink;; *) echo none;; esac; }
 mount() { :; }
 umount() { :; }
 app_process32() { exec sleep 4; }

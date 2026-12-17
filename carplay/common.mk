@@ -1,10 +1,10 @@
-# Shared touch UI and CarPlay payload. Included by the phone and car products.
+# Touch UI and USB role-switch payload for lineage_sheldon_car.
 PRODUCT_DEVICE := sheldon
 PRODUCT_MANUFACTURER := Amzn
 PRODUCT_BRAND := Fire
 PRODUCT_MODEL := Fire TV Stick
 
-# Phone UI overrides — device.mk sets tv/tvdpi for the TV product
+# Override device.mk's TV defaults for the touch UI.
 PRODUCT_CHARACTERISTICS := default
 PRODUCT_AAPT_PREF_CONFIG := xhdpi
 
@@ -20,6 +20,7 @@ PRODUCT_PACKAGES += CarplayMic CarPlaySettings libcarplay_gpu
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/carplay/prebuilt/catplay_android:$(TARGET_COPY_OUT_SYSTEM)/bin/catplay_android \
     $(LOCAL_PATH)/carplay/prebuilt/scrcpy-sheldon.jar:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/scrcpy-server.jar \
+    $(LOCAL_PATH)/carplay/defaults.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/defaults.sh \
     $(LOCAL_PATH)/carplay/init.carplay.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/carplay.rc \
     $(LOCAL_PATH)/carplay/Vendor_1209_Product_ca7a.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_1209_Product_ca7a.idc
 

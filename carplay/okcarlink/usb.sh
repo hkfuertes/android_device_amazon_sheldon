@@ -31,6 +31,7 @@ case ${1:-} in
     start) ;;
     *) exit 2 ;;
 esac
+[ "$(getprop vendor.carplay.active)" = 1 ]
 [ "$(getprop vendor.carplay.driver)" = okcarlink ]
 [ "$(getprop sys.usb.state)" = none ]
 cleanup

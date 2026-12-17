@@ -1,3 +1,3 @@
-# Keep the unified diff context prefix on blank and tab-indented lines.
-0006-okcarlink-ffs.patch whitespace=-blank-at-eol,-space-before-tab
+# The unified diff prefix on an empty context line is significant.
+/*.patch whitespace=-blank-at-eol,-space-before-tab
 okcarlink/arm32.patch whitespace=-blank-at-eol,-space-before-tab

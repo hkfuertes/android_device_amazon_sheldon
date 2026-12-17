@@ -323,11 +323,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                     }
                     CarCommand::ForceKeyFrame(_) => {
                         need_key = true;
-                        if let Some(video) = &mut native_video {
-                            video.command(b'K')?;
-                        } else if let Some(stdin) = android.as_mut().and_then(|a| a.scrcpy.stdin.as_mut()) {
-                            stdin.write_all(b"K")?;
-                        }
+                        request_keyframe(&mut native_video, &mut android)?;
                         cmd.respond_ok();
                     }
                     // ponytail: duck without the ramp
@@ -396,6 +392,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
                     Err((e, _)) => {
                         warn!("push_frame: {e}");
                         need_key = true;
+                        request_keyframe(&mut native_video, &mut android)?;
                     }
                 }
             }
@@ -618,6 +615,15 @@ impl NativeVideo {
     fn command(&mut self, key: u8) -> io::Result<()> {
         self.0.stdin.as_mut().unwrap().write_all(&[key])
     }
+}
+
+fn request_keyframe(native: &mut Option<NativeVideo>, android: &mut Option<Android>) -> Res<()> {
+    if let Some(video) = native {
+        video.command(b'K')?;
+    } else if let Some(stdin) = android.as_mut().and_then(|a| a.scrcpy.stdin.as_mut()) {
+        stdin.write_all(b"K")?;
+    }
+    Ok(())
 }
 
 impl Drop for NativeVideo {

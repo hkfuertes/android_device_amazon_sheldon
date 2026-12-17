@@ -29,7 +29,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/carplay/okcarlink/out/okcar-uinputd:$(TARGET_COPY_OUT_SYSTEM)/bin/okcar-uinputd \
     $(LOCAL_PATH)/carplay/okcarlink/out/okcar-uinput-touch.idc:$(TARGET_COPY_OUT_SYSTEM)/usr/idc/okcar-uinput-touch.idc
 PRODUCT_PACKAGE_OVERLAYS += $(LOCAL_PATH)/carplay/overlay
-PRODUCT_VENDOR_PROPERTIES += persist.vendor.carplay.enable=1 persist.vendor.carplay.screen_off=1
+PRODUCT_VENDOR_PROPERTIES += persist.vendor.carplay.screen_off=1
 # The native encoder captures the original Lineage bootanimation layer.
 PRODUCT_SYSTEM_PROPERTIES += ro.config.wallpaper=/system/media/carplay/black.png
 

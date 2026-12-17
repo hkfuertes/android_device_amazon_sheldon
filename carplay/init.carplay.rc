@@ -1,6 +1,13 @@
 # CarPlay owns the only USB port whenever enabled, even with HDMI attached.
 # Leave it off for USB adb.
-on property:persist.vendor.carplay.enable=1
+# Snapshot the selection once: never change UDC owners during a session.
+on property:ro.persistent_properties.ready=true && property:ro.product.system.name=lineage_sheldon_car
+    setprop vendor.carplay.driver ${persist.vendor.carplay.driver:-catplay}
+
+on property:ro.persistent_properties.ready=true && property:ro.product.system.name=lineage_sheldon_phone
+    setprop vendor.carplay.driver catplay
+
+on property:persist.vendor.carplay.enable=1 && property:vendor.carplay.driver=catplay
     insmod /vendor/lib/modules/iap2_char.ko
     insmod /vendor/lib/modules/iap2_usb_bulk.ko
     insmod /vendor/lib/modules/iap2_scan.ko
@@ -17,11 +24,11 @@ on property:persist.vendor.carplay.enable=1
 
 # Lite negotiates while Android boots. Wait for the gadget release; the daemon
 # defers all framework clients (mic, wm, scrcpy) until boot_completed.
-on property:vendor.carplay.active=1 && property:sys.usb.config=none && property:persist.vendor.carplay.enable=1 && property:ro.product.system.name=lineage_sheldon_car
+on property:vendor.carplay.active=1 && property:sys.usb.config=none && property:persist.vendor.carplay.enable=1 && property:ro.product.system.name=lineage_sheldon_car && property:vendor.carplay.driver=catplay
     start vendor.catplay
 
 # Normal phone start and idempotent fallback for Lite.
-on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1
+on property:sys.boot_completed=1 && property:persist.vendor.carplay.enable=1 && property:vendor.carplay.driver=catplay
     start vendor.catplay
 
 on property:sys.usb.config=adb && property:persist.vendor.carplay.enable=1
@@ -32,7 +39,7 @@ on property:sys.usb.config=none && property:persist.vendor.carplay.enable=1
     umount /dev/usb-ffs/adb
     start adbd
 
-on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.active=1
+on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.active=1 && property:vendor.carplay.driver=catplay
     stop vendor.catplay
     exec u:r:su:s0 root root -- /system/bin/ip -6 rule del oif usb0 lookup main pref 5000
     write /sys/class/iphone/remove default

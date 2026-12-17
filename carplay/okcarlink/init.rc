@@ -1,0 +1,26 @@
+# USBMUX stays in device mode. Never load g_iphone for this backend.
+on property:persist.vendor.carplay.enable=1 && property:vendor.carplay.driver=okcarlink
+    mkdir /data/vendor/carplay 0700 root root
+    mkdir /data/vendor/carplay/okcar 0700 root root
+    mkdir /dev/usb-ffs/okcar 0700 root root
+    setprop vendor.carplay.active 1
+    setprop sys.usb.config none
+
+on property:sys.boot_completed=1 && property:vendor.carplay.driver=okcarlink && property:persist.vendor.carplay.enable=1 && property:sys.usb.state=none && property:sys.usb.config=none
+    start vendor.okcarlink
+
+on property:persist.vendor.carplay.enable=0 && property:vendor.carplay.driver=okcarlink && property:vendor.carplay.active=1
+    stop vendor.okcarlink
+    exec u:r:su:s0 root root -- /system/bin/sh /system/etc/carplay/okcarlink.sh stop
+    stop adbd
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+    setprop sys.usb.config adb
+    setprop vendor.carplay.active 0
+
+service vendor.okcarlink /system/bin/sh /system/etc/carplay/okcarlink.sh start
+    user root
+    group root
+    seclabel u:r:su:s0
+    disabled
+    stdio_to_kmsg
+    oneshot

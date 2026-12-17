@@ -1,0 +1,92 @@
+diff --git a/arch/arm/configs/amazon/okcarlink.config b/arch/arm/configs/amazon/okcarlink.config
+new file mode 100644
+index 0000000..af9e214
+--- /dev/null
++++ b/arch/arm/configs/amazon/okcarlink.config
+@@ -0,0 +1 @@
++CONFIG_USB_CONFIGFS_NCM=y
+diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
+index c299fdd..2d53e5c 100644
+--- a/drivers/usb/gadget/composite.c
++++ b/drivers/usb/gadget/composite.c
+@@ -1828,6 +1828,16 @@ unknown:
+ 				if (f->req_match && f->req_match(f, ctrl))
+ 					goto try_fun_setup;
+ 			f = NULL;
++		} else if (ctrl->bRequestType == (USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE)) {
++			/* A host may query USBMUX before SET_CONFIGURATION. */
++			struct usb_configuration *c;
++
++			list_for_each_entry(c, &cdev->configs, list) {
++				list_for_each_entry(f, &c->functions, list)
++					if (f->req_match && f->req_match(f, ctrl))
++						goto try_fun_setup;
++			}
++			f = NULL;
+ 		}
+ 
+ 		switch (ctrl->bRequestType & USB_RECIP_MASK) {
+diff --git a/drivers/usb/gadget/function/f_fs.c b/drivers/usb/gadget/function/f_fs.c
+index 1bf4cc2..2dce802 100644
+--- a/drivers/usb/gadget/function/f_fs.c
++++ b/drivers/usb/gadget/function/f_fs.c
+@@ -2176,6 +2176,7 @@ static int __ffs_data_got_descs(struct ffs_data *ffs,
+ 			      FUNCTIONFS_HAS_SS_DESC |
+ 			      FUNCTIONFS_HAS_MS_OS_DESC |
+ 			      FUNCTIONFS_VIRTUAL_ADDR |
++			      FUNCTIONFS_ALL_CTRL_RECIP |
+ 			      FUNCTIONFS_EVENTFD)) {
+ 			ret = -ENOSYS;
+ 			goto error;
+@@ -3007,6 +3008,17 @@ static void ffs_func_disable(struct usb_function *f)
+ 	ffs_func_set_alt(f, 0, (unsigned)-1);
+ }
+ 
++/* Limit the opt-in to USBMUX device reads. Role reversal stays with g_iphone. */
++static bool ffs_device_read(struct usb_function *f,
++			    const struct usb_ctrlrequest *ctrl)
++{
++	struct ffs_data *ffs = ffs_func_from_usb(f)->ffs;
++
++	return ffs && (ffs->user_flags & FUNCTIONFS_ALL_CTRL_RECIP) &&
++		ctrl->bRequestType == (USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE) &&
++		ctrl->wLength && (ctrl->bRequest == 0x52 || ctrl->bRequest == 0x53);
++}
++
+ static int ffs_func_setup(struct usb_function *f,
+ 			  const struct usb_ctrlrequest *creq)
+ {
+@@ -3050,6 +3062,11 @@ static int ffs_func_setup(struct usb_function *f,
+ 			ret = func->ffs->eps_addrmap[ret];
+ 		break;
+ 
++	case USB_RECIP_DEVICE:
++		if (!ffs_device_read(f, creq))
++			return -EOPNOTSUPP;
++		ret = le16_to_cpu(creq->wIndex);
++		break;
+ 	default:
+ 		return -EOPNOTSUPP;
+ 	}
+@@ -3312,7 +3329,8 @@ static struct usb_function *ffs_alloc(struct usb_function_instance *fi)
+ 	func->function.unbind  = ffs_func_unbind;
+ 	func->function.set_alt = ffs_func_set_alt;
+ 	func->function.disable = ffs_func_disable;
+-	func->function.setup   = ffs_func_setup;
++	func->function.req_match = ffs_device_read;
++	func->function.setup = ffs_func_setup;
+ 	func->function.suspend = ffs_func_suspend;
+ 	func->function.resume  = ffs_func_resume;
+ 	func->function.free_func = ffs_free;
+diff --git a/include/uapi/linux/usb/functionfs.h b/include/uapi/linux/usb/functionfs.h
+index 108dd79..93da4ca 100644
+--- a/include/uapi/linux/usb/functionfs.h
++++ b/include/uapi/linux/usb/functionfs.h
+@@ -21,6 +21,7 @@ enum functionfs_flags {
+ 	FUNCTIONFS_HAS_MS_OS_DESC = 8,
+ 	FUNCTIONFS_VIRTUAL_ADDR = 16,
+ 	FUNCTIONFS_EVENTFD = 32,
++	FUNCTIONFS_ALL_CTRL_RECIP = 64,
+ };
+ 
+ /* Descriptor of an non-audio endpoint */

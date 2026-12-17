@@ -1,0 +1,178 @@
+diff --git a/daemon/src/com/okcar/link/carkit/CarkitServiceHost.java b/daemon/src/com/okcar/link/carkit/CarkitServiceHost.java
+index de54919..8915da5 100644
+--- a/daemon/src/com/okcar/link/carkit/CarkitServiceHost.java
++++ b/daemon/src/com/okcar/link/carkit/CarkitServiceHost.java
+@@ -156,6 +156,10 @@ public final class CarkitServiceHost implements WirelessCarPlayDriver.Callback {
+             LocalSocket socket;
+             try {
+                 socket = mServer.accept();
++                if (socket.getPeerCredentials().getUid() != 0) {
++                    socket.close();
++                    continue;
++                }
+             } catch (IOException e) {
+                 if (mRunning) {
+                     mState.log(TAG, "accept failed: " + e);
+diff --git a/daemon/src/com/okcar/link/daemon/LinkDaemon.java b/daemon/src/com/okcar/link/daemon/LinkDaemon.java
+index 681863c..12c2117 100644
+--- a/daemon/src/com/okcar/link/daemon/LinkDaemon.java
++++ b/daemon/src/com/okcar/link/daemon/LinkDaemon.java
+@@ -80,6 +80,21 @@ private static void run(String[] args) {
+             Looper.prepareMainLooper();
+         }
+ 
++        // Standalone wired-only entry point: no wireless, WebUI or radio management.
++        if (args.length == 1 && "--sheldon".equals(args[0])) {
++            final Context context = systemContext();
++            if (context == null) throw new IllegalStateException("No Android context");
++            sMainContext = context;
++            giveDataDir(context, "/data/vendor/carplay/okcar");
++            initializeMainlineModules();
++            final int[] size = logicalDisplaySize(context);
++            PortBootstrap.installDefaults(context, size[0], size[1]);
++            PortBootstrap.installRootCapture(context, "", 0).setMirrorMode(true);
++            if (!sCarkitHost.start()) throw new IllegalStateException("Cannot listen for USBMUX");
++            Looper.loop();
++            return;
++        }
++
+         /* One bad session thread must never take the module down.  By default an uncaught exception
+          * on a non-main thread is fatal for the whole process, and on 2026-10-02 exactly that
+          * happened: the video encode thread dereferenced a codec that a session restart had already
+@@ -409,7 +424,7 @@ private static void run(String[] args) {
+         }
+     }
+ 
+-    private static volatile String sLifeLogDir = "/data/local/tmp";
++    private static volatile String sLifeLogDir = "/data/vendor/carplay/okcar";
+ 
+     private static final String TAG_DAEMON = "OkCarLink/Daemon";
+ 
+diff --git a/daemon/src/com/okcar/link/port/PortBootstrap.java b/daemon/src/com/okcar/link/port/PortBootstrap.java
+index 8323741..5775b72 100644
+--- a/daemon/src/com/okcar/link/port/PortBootstrap.java
++++ b/daemon/src/com/okcar/link/port/PortBootstrap.java
+@@ -64,7 +64,7 @@ public final class PortBootstrap {
+         final int rawWidth = panel != null ? panel[0] : displayWidth;
+         final int rawHeight = panel != null ? panel[1] : displayHeight;
+         Ports.setEventInjectBackend(new UinputTouchBackend(
+-                locate("okcar-uinputd"), rawWidth, rawHeight));
++                "/system/bin/okcar-uinputd", rawWidth, rawHeight));
+         Ports.setDisplaySizeBackend(new RootWmSizeBackend());
+         clearLeftoverDisplayOverride();
+         final WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+@@ -118,7 +118,7 @@ public final class PortBootstrap {
+             return;
+         }
+         final int[] size = physicalDisplaySize(context);
+-        Ports.setEventInjectBackend(new UinputTouchBackend(locate("okcar-uinputd"),
++        Ports.setEventInjectBackend(new UinputTouchBackend("/system/bin/okcar-uinputd",
+                 size[0], size[1]));
+         Log.i(TAG, "uinput touch backend (re)installed for panel " + size[0] + 'x' + size[1]);
+     }
+diff --git a/daemon/src/com/okcar/link/port/UinputTouchBackend.java b/daemon/src/com/okcar/link/port/UinputTouchBackend.java
+index 03147d6..7dbbc4d 100644
+--- a/daemon/src/com/okcar/link/port/UinputTouchBackend.java
++++ b/daemon/src/com/okcar/link/port/UinputTouchBackend.java
+@@ -63,7 +63,7 @@ public final class UinputTouchBackend implements EventInjectBackend, java.io.Clo
+     private static final String TAG = "OkCarLink/Uinput";
+ 
+     /** Where the helper's stdout/stderr go; it is the only record of why it refuses to run. */
+-    public static final String HELPER_LOG = "/data/local/tmp/okcar-uinputd.log";
++    public static final String HELPER_LOG = "/data/vendor/carplay/okcar/uinputd.log";
+     private boolean mWarnedAboutHelper;
+ 
+     public UinputTouchBackend(String binaryPath, int width, int height) {
+diff --git a/native/ffs-usbmux/okcar-ffs-usbmux.c b/native/ffs-usbmux/okcar-ffs-usbmux.c
+index d8d2846..53fb879 100644
+--- a/native/ffs-usbmux/okcar-ffs-usbmux.c
++++ b/native/ffs-usbmux/okcar-ffs-usbmux.c
+@@ -110,8 +110,8 @@ struct ffs_event {
+  *   3. nothing: the reply is an empty <data> and the warning below is logged. */
+ static const char DEVICE_PUBKEY_PKCS1_PEM_B64[] =
+     "";
+-#define LOCKDOWN_CERT "/data/local/tmp/lockdown-cert.pem"
+-#define LOCKDOWN_KEY "/data/local/tmp/lockdown-key.pem"
++#define LOCKDOWN_CERT "/data/vendor/carplay/okcar/lockdown-cert.pem"
++#define LOCKDOWN_KEY "/data/vendor/carplay/okcar/lockdown-key.pem"
+ #define IDENTITY_CN "iPhone"
+ 
+ /* Base64 of the PKCS#1 public-key PEM read from the installed lockdown certificate.
+@@ -567,8 +567,7 @@ static void lockdown_dispatch(conn_t *c, const char *xml, size_t len) {
+      * iteration has to answer. */
+     if (strcmp(req.request, LOCKDOWN_REQ_SET_VALUE) == 0) {
+         n = lockdown_reply_ack(out, sizeof out, LOCKDOWN_REQ_SET_VALUE);
+-        fprintf(stderr, "lockdown: SetValue domain=%s key=%s has_value=%d -> ack (%zu B) raw=%.240s\n",
+-                req.domain[0] ? req.domain : "-", req.key[0] ? req.key : "-", req.has_value, n, xml);
++        fprintf(stderr, "lockdown: SetValue -> ack (%zu B)\n", n);
+         lockdown_send(c, out, n);
+         return;
+     }
+@@ -711,6 +710,12 @@ static int service_connect(conn_t *c) {
+         }
+         usleep(100000);
+     }
++    struct ucred peer;
++    socklen_t len = sizeof peer;
++    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) || peer.uid != 0) {
++        close(fd);
++        return -1;
++    }
+     c->sock = fd;
+     fprintf(stderr, "carkit: bridged mux port %u to abstract socket '%s'\n", c->svc_port, CARKIT_SOCKET_NAME);
+     return 0;
+diff --git a/native/uinputd/okcar-uinputd.c b/native/uinputd/okcar-uinputd.c
+index 689a7bb..1d590de 100644
+--- a/native/uinputd/okcar-uinputd.c
++++ b/native/uinputd/okcar-uinputd.c
+@@ -71,38 +71,22 @@ int main(int argc, char **argv) {
+     ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_Y);
+     ioctl(fd, UI_SET_ABSBIT, ABS_MT_PRESSURE);
+ 
+-    struct uinput_abs_setup abs;
+-    memset(&abs, 0, sizeof(abs));
+-
+-    abs.code = ABS_MT_SLOT;
+-    abs.absinfo.maximum = SLOTS - 1;
+-    ioctl(fd, UI_ABS_SETUP, &abs);
+-
+-    abs.code = ABS_MT_TRACKING_ID;
+-    abs.absinfo.maximum = 0x7fffffff;
+-    ioctl(fd, UI_ABS_SETUP, &abs);
+-
+-    abs.code = ABS_MT_POSITION_X;
+-    abs.absinfo.minimum = 0;
+-    abs.absinfo.maximum = width - 1;
+-    ioctl(fd, UI_ABS_SETUP, &abs);
+-
+-    abs.code = ABS_MT_POSITION_Y;
+-    abs.absinfo.minimum = 0;
+-    abs.absinfo.maximum = height - 1;
+-    ioctl(fd, UI_ABS_SETUP, &abs);
+-
+-    abs.code = ABS_MT_PRESSURE;
+-    abs.absinfo.maximum = 255;
+-    ioctl(fd, UI_ABS_SETUP, &abs);
+-
+-    struct uinput_setup setup;
+-    memset(&setup, 0, sizeof(setup));
++    /* Linux 4.4 implements uinput v4, before UI_ABS_SETUP/UI_DEV_SETUP. */
++    struct uinput_user_dev setup = {0};
++    setup.absmax[ABS_MT_SLOT] = SLOTS - 1;
++    setup.absmax[ABS_MT_TRACKING_ID] = 0x7fffffff;
++    setup.absmax[ABS_MT_POSITION_X] = width - 1;
++    setup.absmax[ABS_MT_POSITION_Y] = height - 1;
++    setup.absmax[ABS_MT_PRESSURE] = 255;
+     setup.id.bustype = BUS_VIRTUAL;
+     setup.id.vendor = 0x18d1;   /* Google-ish, harmless */
+     setup.id.product = 0x0001;
+     snprintf(setup.name, UINPUT_MAX_NAME_SIZE, "okcar-uinput-touch");
+-    ioctl(fd, UI_DEV_SETUP, &setup);
++    if (write(fd, &setup, sizeof setup) != sizeof setup) {
++        perror("uinput_user_dev");
++        close(fd);
++        return 1;
++    }
+     ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT);
+     if (ioctl(fd, UI_DEV_CREATE)) {
+         perror("UI_DEV_CREATE");

@@ -19,6 +19,15 @@ PRODUCT_NAME := lineage_sheldon_car
 include device/amazon/sheldon/carplay/common.mk
 
 PRODUCT_PACKAGES += SheldonCarProvision AudioFX Eleven CarLink SheldonMagisk carplay-video
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/carplay/okcarlink/init.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/carplay-okcarlink.rc \
+    $(LOCAL_PATH)/carplay/okcarlink/usb.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/okcarlink.sh \
+    $(LOCAL_PATH)/carplay/okcarlink/LICENSE:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/okcarlink.LICENSE \
+    $(LOCAL_PATH)/carplay/okcarlink/out/okcar-link.dex:$(TARGET_COPY_OUT_SYSTEM)/etc/carplay/okcar-link.dex \
+    $(LOCAL_PATH)/carplay/okcarlink/out/okcar-ffs-usbmux:$(TARGET_COPY_OUT_SYSTEM)/bin/okcar-ffs-usbmux \
+    $(LOCAL_PATH)/carplay/okcarlink/out/okcar-uinputd:$(TARGET_COPY_OUT_SYSTEM)/bin/okcar-uinputd \
+    $(LOCAL_PATH)/carplay/okcarlink/out/okcar-uinput-touch.idc:$(TARGET_COPY_OUT_SYSTEM)/usr/idc/okcar-uinput-touch.idc
 PRODUCT_PACKAGE_OVERLAYS += $(LOCAL_PATH)/carplay/overlay
 PRODUCT_VENDOR_PROPERTIES += persist.vendor.carplay.enable=1 persist.vendor.carplay.screen_off=1
 # The native encoder captures the original Lineage bootanimation layer.

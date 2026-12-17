@@ -1,0 +1,3 @@
+# Don't overwrite a newer manager or reinstall after an explicit uninstall.
+on property:sys.boot_completed=1
+    exec_background u:r:su:s0 shell shell -- /system/bin/sh -c "if [ ! -e /data/local/tmp/.sheldon-magisk-31100 ]; then (cmd package path com.topjohnwu.magisk || cmd package install /system/etc/Magisk-v31.1.apk) && touch /data/local/tmp/.sheldon-magisk-31100; fi"

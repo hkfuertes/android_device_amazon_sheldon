@@ -103,15 +103,17 @@ TARGET_VENDOR_PROP += $(DEVICE_PATH)/vendor.prop
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/rootdir/etc/fstab.mt8695
 TARGET_OTA_ASSERT_DEVICE := sheldon,sheldonp
 
-# Screen
-TARGET_SCREEN_DENSITY := 320
+# Keep the original tablet's two-pane layout.
+TARGET_SCREEN_DENSITY := $(if $(filter lineage_sheldon_tab,$(TARGET_PRODUCT)),240,320)
 
-# CarPlay display (tablet only): g_iphone USB gadget as external kernel modules
-ifeq ($(TARGET_PRODUCT),lineage_sheldon_phone)
+ifneq ($(filter lineage_sheldon_car lineage_sheldon_phone,$(TARGET_PRODUCT)),)
 TARGET_KERNEL_EXT_MODULE_ROOT := device/amazon/sheldon/carplay
 TARGET_KERNEL_EXT_MODULES := g_iphone:kbuild hid_multitouch:kbuild
-# catplay_android is a static musl binary, not a Soong module
-BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
+endif
+
+ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
+BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/carplay/magisk/boot.mk
+BOARD_COPY_BOOT_IMAGE_TO_TARGET_FILES := true
 endif
 
 # Verified Boot

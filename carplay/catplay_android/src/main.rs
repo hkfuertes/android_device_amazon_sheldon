@@ -560,6 +560,10 @@ impl Drop for Android {
         let _ = self.scrcpy.kill();
         let _ = self.scrcpy.wait();
         screen(true);
+        // Keep the negotiated geometry between car sessions, not the HDMI default.
+        if prop("ro.product.system.name", "") == "lineage_sheldon_car" {
+            return;
+        }
         sh(&["wm", "size", "reset"]);
         sh(&["wm", "density", "reset"]);
         sh(&["wm", "set-ignore-orientation-request", "false"]);

@@ -1,0 +1,30 @@
+# Keep synchronous diagnostic logging and xHCI tracing off the car product.
+on property:vendor.carplay.active=1
+    start vendor.carplay-log
+    # MT8695 4.4: PORTSC, host reset and port-change IRQ only (not per-transfer logging).
+    write /sys/kernel/debug/dynamic_debug/control "file xhci-hub.c line 1087 +p; file xhci-hub.c line 1255 +p; file xhci-ring.c line 1550 +p"
+
+on property:vendor.carplay.active=0
+    stop vendor.carplay-log
+    write /sys/kernel/debug/dynamic_debug/control "file xhci-hub.c line 1087 -p; file xhci-hub.c line 1255 -p; file xhci-ring.c line 1550 -p"
+
+# wm overrides survive loss of USB power. Restore native HDMI when CarPlay is off.
+on property:sys.boot_completed=1 && property:vendor.carplay.active=0
+    exec u:r:su:s0 shell shell -- /system/bin/sh -c "wm size reset; wm density reset"
+
+# Independent of the daemon: a crash or USB teardown must not lose the last events.
+on post-fs-data
+    mkdir /cache/carplay 0700 logd log
+
+service vendor.carplay-log /system/bin/sh /system/etc/carplay/log-recovery.sh
+    user logd
+    group log cache
+    seclabel u:r:su:s0
+    rlimit fsize 2097152 2097152
+    disabled
+    oneshot
+
+# audio test track (ponytail: drop once CarPlay audio is known-good). init's namespace has no /sdcard,
+# so write the lower fs as media_rw; MediaProvider picks it up on its next scan (worst case next boot).
+on property:sys.boot_completed=1
+    exec_background u:r:su:s0 media_rw media_rw -- /system/bin/sh -c "mkdir -p /data/media/0/Music && cp -n /system/media/carplay/jazz_in_paris.mp3 /data/media/0/Music/"

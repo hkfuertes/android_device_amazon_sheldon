@@ -10,8 +10,9 @@ replace CatPlay, install a Magisk module or require a modified receiver.
 
 ## Build
 
-Use the existing Android 13 ARM32 CarPlay build environment, including the first
-seven device patches, generated scrcpy JAR and `sheldon-bionic-test` NDK image.
+Use the Android 13 ARM32 CarPlay build environment and the `sheldon-bionic-test`
+NDK image. The preparation script applies the seven Car patches plus the
+experimental FunctionFS patch and prepares the scrcpy JAR.
 The helper needs the platform framework classes and ARM32 `libssl` and `libcrypto`
 from a built Sheldon tree. From the LOS20 root:
 
@@ -29,6 +30,21 @@ mka bacon -j8
 `build.sh` extracts the pinned [MIT-licensed upstream](https://github.com/Enthlinn/OkCarLink/tree/14166e37fa81da287e81fa94b80f59536ec2393f), applies `arm32.patch` and writes ignored files under `out/`.
 Set `OKCAR_SRC` to an existing local clone to build offline. Reverse `0008` with
 `git apply -R` in the kernel tree before building the unmodified branch again.
+
+## Offline USBMUX check
+
+Run the built ARM32 device endpoint, not the Linux host-side `usbmuxd`:
+
+```sh
+python3 "$dev/carplay/okcarlink/check-mux.py" qemu-arm /path/to/bionic-sysroot
+```
+
+The sysroot needs `system/bin/linker`, the ARM32 libraries in `system/lib` and
+`apex/com.android.runtime/lib/bionic`. Use a Linux host with unprivileged user
+and PID namespaces. The test substitutes three PTYs for FunctionFS endpoints,
+checks the FS/HS descriptors and vendor reads, then exchanges USBMUX v2 frames
+and reads the simulated device name via Lockdown on port 62078. It does not
+exercise a physical UDC, pairing, TLS, CarKit or media.
 
 ## Lab test and rollback
 

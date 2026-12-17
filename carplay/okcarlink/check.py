@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (g/a).write_text('original\n')
     # Simulate configfs virtual attributes and fail just after binding the UDC.
     mocks = '''
-getprop() { case $1 in vendor.carplay.active) echo 1;; vendor.carplay.driver) echo okcarlink;; *) echo none;; esac; }
+getprop() { case $1 in vendor.carplay.active) echo "$active";; vendor.carplay.driver) echo "$driver";; *) echo none;; esac; }
 mount() { :; }
 umount() { :; }
 app_process32() { exec sleep 4; }
@@ -48,8 +48,11 @@ ip() {
     exit 42
 }
 '''
-    def run():
-        return subprocess.run(['bash', '-c', mocks + script, 'test', 'start'], timeout=8).returncode
+    def run(active='1', driver='okcarlink'):
+        return subprocess.run(['bash', '-c', mocks + script, 'test', 'start'],
+                              env={'active': active, 'driver': driver}, timeout=8).returncode
+    assert run(active='0') == 1 and run(driver='catplay') == 1
+    assert not (g/'UDC').read_text() and not list((g/'functions').iterdir())
     (g/'UDC').write_text('busy\n')
     assert run() == 1 and (g/'UDC').read_text() == 'busy\n'
     (g/'UDC').write_text('')

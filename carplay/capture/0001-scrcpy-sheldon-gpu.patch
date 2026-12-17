@@ -1,8 +1,8 @@
 Subject: [PATCH] scrcpy 5.0.1: optional Sheldon YV12 input for MTK AVC
 
-On the LG profile only, render the display into YV12 on the PowerVR.
-Wait for SPS/PPS before recording PCM. Avoid retaining the last buffer
-on teardown, and let the display set the pace without a second limiter.
+Render into YV12 at the negotiated size. Pace sub-60 Hz displays on the
+GL thread, not in the codec, so a static keyframe request still works.
+Wait for SPS/PPS before recording PCM.
 
 diff --git a/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java b/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
 index 9645bbbdc54fae5dd4adfec79cddb970ae51487d..a362f649f6a678a07ef3fb7ec48aaa91215c0e26 100644
@@ -18,10 +18,10 @@ index 9645bbbdc54fae5dd4adfec79cddb970ae51487d..a362f649f6a678a07ef3fb7ec48aaa91
                  // Notify the client that the audio could not be captured
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/Gpu.java b/server/src/main/java/com/genymobile/scrcpy/video/Gpu.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..600c1d7c4b5dd0f2e0f6ce1e067768f98b78cd0c
+index 0000000000000000000000000000000000000000..9006037a53ab7266b9861e831edeffdfadf6c271
 --- /dev/null
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/Gpu.java
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,129 @@
 +package com.genymobile.scrcpy.video;
 +
 +import android.graphics.ImageFormat;
@@ -40,7 +40,7 @@ index 0000000000000000000000000000000000000000..600c1d7c4b5dd0f2e0f6ce1e067768f9
 +import java.util.concurrent.FutureTask;
 +import java.util.concurrent.TimeUnit;
 +
-+// Sheldon LG 800x480 profile only. The daemon supplies SHELDON_GPU and requests IDRs on stdin.
++// The daemon supplies SHELDON_GPU and requests IDRs on stdin.
 +public final class Gpu implements AutoCloseable {
 +    private static final String LIB = System.getenv("SHELDON_GPU");
 +    private static final CountDownLatch CONFIG = new CountDownLatch(1);
@@ -64,6 +64,17 @@ index 0000000000000000000000000000000000000000..600c1d7c4b5dd0f2e0f6ce1e067768f9
 +    private ImageWriter writer;
 +    private MediaCodec encoder;
 +    private boolean hasFrame;
++    private final int width, height;
++    private final long intervalNs;
++    private long nextFrameNs;
++    private boolean pending;
++
++    Gpu(int width, int height, float maxFps) {
++        this.width = width;
++        this.height = height;
++        // The panel already paces 60 Hz. A second codec limiter can swallow a requested IDR.
++        intervalNs = maxFps > 0 && maxFps < 60 ? (long) (1_000_000_000d / maxFps) : 0;
++    }
 +
 +    Surface start(Surface sink, MediaCodec codec) throws IOException {
 +        System.load(LIB);
@@ -75,14 +86,22 @@ index 0000000000000000000000000000000000000000..600c1d7c4b5dd0f2e0f6ce1e067768f9
 +                    .setHardwareBufferFormat(ImageFormat.YV12)
 +                    .setUsage(HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_VIDEO_ENCODE
 +                            | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE).build();
-+            input = new SurfaceTexture(init(800, 480));
-+            input.setDefaultBufferSize(800, 480);
++            input = new SurfaceTexture(init(width, height));
++            input.setDefaultBufferSize(width, height);
 +            source = new Surface(input);
 +            input.setOnFrameAvailableListener(tex -> {
 +                tex.updateTexImage();
 +                tex.getTransformMatrix(matrix);
 +                hasFrame = true;
-+                draw();
++                if (pending) return;
++                long waitNs = nextFrameNs - System.nanoTime();
++                if (intervalNs == 0 || waitNs <= 0) {
++                    draw();
++                } else {
++                    // Coalesce updates, but still deliver the final frame if the UI goes idle.
++                    pending = true;
++                    handler.postDelayed(this::draw, (waitNs + 999_999) / 1_000_000);
++                }
 +            }, handler);
 +            handler.postDelayed(this::poll, 50);
 +            return source;
@@ -97,17 +116,23 @@ index 0000000000000000000000000000000000000000..600c1d7c4b5dd0f2e0f6ce1e067768f9
 +                Bundle b = new Bundle();
 +                b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
 +                encoder.setParameters(b);
-+                draw();
++                if (!pending) draw();
 +            }
 +        } catch (IOException e) { return; }
 +        handler.postDelayed(this::poll, 50);
 +    }
 +
 +    private void draw() {
++        pending = false;
++        if (intervalNs != 0) {
++            long now = System.nanoTime();
++            if (nextFrameNs == 0 || now - nextFrameNs >= intervalNs) nextFrameNs = now;
++            nextFrameNs += intervalNs;
++        }
 +        Image image = writer.dequeueInputImage();
 +        try (HardwareBuffer buffer = image.getHardwareBuffer()) {
-+            if (buffer.getFormat() != ImageFormat.YV12 || buffer.getWidth() != 800
-+                    || buffer.getHeight() != 480) throw new IllegalStateException("unexpected buffer");
++            if (buffer.getFormat() != ImageFormat.YV12 || buffer.getWidth() != width
++                    || buffer.getHeight() != height) throw new IllegalStateException("unexpected buffer");
 +            render(buffer, matrix);
 +        }
 +        image.setTimestamp(System.nanoTime());
@@ -127,14 +152,18 @@ index 0000000000000000000000000000000000000000..600c1d7c4b5dd0f2e0f6ce1e067768f9
 +    }
 +}
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
-index 539681b4eea5a27b41e3ff8358e411b4b78c957e..3ed2c1c5026f7fb329b7115e837ece951080a8ce 100644
+index 539681b4eea5a27b41e3ff8358e411b4b78c957e..5409d19912e798f7188bf2235dc68e6389674141 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
-@@ -121,13 +121,17 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -121,13 +121,18 @@ public class SurfaceEncoder implements AsyncProcessor {
                  format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
 
                  Surface surface = null;
-+                Gpu gpu = Gpu.enabled() ? new Gpu() : null;
++                String expected = System.getenv("SHELDON_SIZE");
++                if (expected != null && !expected.equals(size.getWidth() + "x" + size.getHeight())) {
++                    throw new IOException("Car requested " + expected + ", got " + size);
++                }
++                Gpu gpu = Gpu.enabled() ? new Gpu(size.getWidth(), size.getHeight(), maxFps) : null;
                  boolean mediaCodecStarted = false;
                  boolean captureStarted = false;
                  try {
@@ -142,14 +171,11 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..3ed2c1c5026f7fb329b7115e837ece95
                      surface = mediaCodec.createInputSurface();
 
 -                    capture.start(surface);
-+                    if (gpu != null && (size.getWidth() != 800 || size.getHeight() != 480)) {
-+                        throw new IOException("Expecting 800x480");
-+                    }
 +                    capture.start(gpu == null ? surface : gpu.start(surface, mediaCodec));
                      captureStarted = true;
 
                      mediaCodec.start();
-@@ -169,6 +173,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -169,6 +174,7 @@ public class SurfaceEncoder implements AsyncProcessor {
                      if (captureStarted) {
                          capture.stop();
                      }
@@ -157,7 +183,7 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..3ed2c1c5026f7fb329b7115e837ece95
                      if (mediaCodecStarted) {
                          try {
                              mediaCodec.stop();
-@@ -268,6 +273,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -268,6 +274,7 @@ public class SurfaceEncoder implements AsyncProcessor {
 
                      ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
                      streamer.writePacket(codecBuffer, bufferInfo);
@@ -165,7 +191,7 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..3ed2c1c5026f7fb329b7115e837ece95
                  }
              } finally {
                  if (outputBufferId >= 0) {
-@@ -319,7 +325,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -319,7 +326,7 @@ public class SurfaceEncoder implements AsyncProcessor {
          }
          format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DEFAULT_I_FRAME_INTERVAL);
          // display the very first frame, and recover from bad quality when no new frames
@@ -174,7 +200,7 @@ index 539681b4eea5a27b41e3ff8358e411b4b78c957e..3ed2c1c5026f7fb329b7115e837ece95
          if (Build.VERSION.SDK_INT >= AndroidVersions.API_23_ANDROID_6_0) {
              // real-time priority
              format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-@@ -328,7 +334,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -328,7 +335,7 @@ public class SurfaceEncoder implements AsyncProcessor {
              // output 1 frame as soon as 1 frame is queued
              format.setInteger(MediaFormat.KEY_LATENCY, 1);
          }

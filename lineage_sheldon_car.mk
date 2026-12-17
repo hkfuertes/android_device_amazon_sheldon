@@ -19,8 +19,9 @@ include device/amazon/sheldon/carplay/common.mk
 
 PRODUCT_PACKAGES += SheldonCarProvision AudioFX Eleven CarLink SheldonMagisk
 PRODUCT_PACKAGE_OVERLAYS += $(LOCAL_PATH)/carplay/overlay
-PRODUCT_VENDOR_PROPERTIES += persist.vendor.carplay.enable=1
-PRODUCT_SYSTEM_PROPERTIES += ro.config.wallpaper=/system/media/carplay/black.png
+PRODUCT_VENDOR_PROPERTIES += persist.vendor.carplay.enable=1 persist.vendor.carplay.screen_off=1
+# CarPlay sends its own splash; do not wait for the local boot animation.
+PRODUCT_SYSTEM_PROPERTIES += ro.config.wallpaper=/system/media/carplay/black.png debug.sf.nobootanimation=1
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/carplay/carlink/default-permissions.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/default-permissions/carlink.xml \

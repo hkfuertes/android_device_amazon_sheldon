@@ -185,12 +185,12 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
         // the encoder on the RTSP thread. Keep the same producer after boot.
         let mut live = false;
         if native {
-            match tokio::task::spawn_blocking(move || NativeVideo::start(w, h, fps)).await? {
+            match tokio::task::spawn_blocking(move || NativeVideo::start(w, h, fps, early)).await? {
                 Ok(video) => {
                     video_tx.send(video).await.map_err(|_| "session closed")?;
                     live = true;
                 }
-                Err(e) => warn!("native startup failed, using scrcpy after boot: {e}"),
+                Err(e) => eprintln!("session +{} ms: native startup failed, using scrcpy after boot: {e}", started.elapsed().as_millis()),
             }
         }
         while early && prop("sys.boot_completed", "0") != "1" {
@@ -582,11 +582,15 @@ impl AudioRecorder for Recorder {
     }
 }
 
-fn first_frame(video: &mut UnixStream) -> Res<(Packet, Packet)> {
-    video.set_read_timeout(Some(Duration::from_secs(5)))?;
+fn first_frame(video: &mut UnixStream, early: bool) -> Res<(Packet, Packet)> {
+    // Android 13 MediaCodec waits for package_native during format shaping at boot.
+    video.set_read_timeout(Some(Duration::from_secs(if early { 12 } else { 5 })))?;
     let config = read_packet(video)?;
     if !config.config || config.data.is_empty() {
         return Err("missing SPS/PPS".into());
+    }
+    if early {
+        video.set_read_timeout(Some(Duration::from_secs(5)))?;
     }
     let key = read_packet(video)?;
     if key.config || !key.key || key.data.is_empty() {
@@ -599,14 +603,15 @@ fn first_frame(video: &mut UnixStream) -> Res<(Packet, Packet)> {
 struct NativeVideo(Child);
 
 impl NativeVideo {
-    fn start(w: u32, h: u32, fps: u32) -> Res<(Self, UnixStream, Packet, Packet)> {
+    fn start(w: u32, h: u32, fps: u32, early: bool) -> Res<(Self, UnixStream, Packet, Packet)> {
         let (mut video, output) = UnixStream::pair()?;
         let mut cmd = Command::new("/system/bin/carplay-video");
         cmd.args([w.to_string(), h.to_string(), fps.to_string(), prop("persist.vendor.carplay.bitrate", "8000000")])
             .stdin(Stdio::piped()).stdout(std::os::fd::OwnedFd::from(output));
         as_shell(&mut cmd);
         let process = Self(cmd.spawn()?);
-        let (config, key) = first_frame(&mut video)?;
+        drop(cmd); // Close the parent's writer so a failed helper signals EOF immediately.
+        let (config, key) = first_frame(&mut video, early)?;
         Ok((process, video, config, key))
     }
 
@@ -776,7 +781,7 @@ fn capture(w: u32, h: u32, fps: u32) -> Res<(Android, UnixStream, UnixStream, Pa
         let init = (|| -> Res<_> {
             let mut video = android.connect()?;
             let audio = android.connect()?;
-            let (config, key) = first_frame(&mut video)?;
+            let (config, key) = first_frame(&mut video, false)?;
             Ok((video, audio, config, key))
         })();
         match init {

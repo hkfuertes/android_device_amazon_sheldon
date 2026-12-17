@@ -1,0 +1,15 @@
+// Official APK, https://github.com/topjohnwu/Magisk/tree/v31.1
+// Install as a user app so Android extracts the compressed ARM libraries.
+prebuilt_etc {
+    name: "SheldonMagisk",
+    src: "Magisk-v31.1.apk",
+    filename_from_src: true,
+    init_rc: ["sheldon-magisk.rc"],
+    licenses: ["sheldon_magisk_license"],
+}
+
+license {
+    name: "sheldon_magisk_license",
+    license_kinds: ["SPDX-license-identifier-GPL-3.0-only"],
+    license_text: ["LICENSE"],
+}

@@ -1,0 +1,7 @@
+// Keep the package identity for the existing one-time submix volume migration.
+android_app {
+    name: "CarPlaySettings",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    certificate: "platform",
+}

@@ -1,0 +1,30 @@
+--- a/usb/catplay_iap2_usb/src/ncm_helper.rs
++++ b/usb/catplay_iap2_usb/src/ncm_helper.rs
+@@ -119,6 +119,27 @@
+     }
+ 
+     pub fn configure_for_carplay(interface: &str, ip: &str) -> GadgetResult<()> {
++        // Leave room for skb overhead in one 4 KiB page on Sheldon. MTK may pad TX by 1.
++        // A missing knob or a car rejecting the smaller RX size must not prevent connection.
++        for knob in ["tx_max", "rx_max"] {
++            let path = format!("/sys/class/net/{interface}/cdc_ncm/{knob}");
++            if let Err(e) = fs::write(&path, "3584") {
++                eprintln!("NCM {interface} {knob} unchanged: {e}");
++            }
++            let actual = fs::read_to_string(&path).unwrap_or_default();
++            eprintln!("NCM {interface} {knob}={}", actual.trim());
++        }
++        // Android: netd sets accept_ra_rt_table=-1000, which puts this iface's fe80::/64 route into
++        // table 1000+ifindex; keep it in main.
++        Self::set_ipv6_param(interface, "conf", "accept_ra_rt_table", "0")?;
++        // ...and netd's policy routing has no "lookup main" rule (ENETUNREACH to the car's fe80::).
++        // Added here, per iface, once it exists: netd flushes ip rules when it starts at boot.
++        for op in ["del", "add"] {
++            let _ = Command::new("/system/bin/ip")
++                .args(["-6", "rule", op, "oif", interface, "lookup", "main", "pref", "5000"])
++                .stderr(std::process::Stdio::null())
++                .status();
++        }
+         Self::disable_ipv6_ra(interface)?;
+         Self::disable_ipv6_dad(interface)?;
+         Self::fix_ipv6_neigh_timeouts(interface)?;

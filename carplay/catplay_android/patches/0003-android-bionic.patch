@@ -1,0 +1,182 @@
+--- a/async/catplay_tokio/src/tcp/tcp_bind.rs
++++ b/async/catplay_tokio/src/tcp/tcp_bind.rs
+@@ -75,7 +75,7 @@
+             sin6_scope_id: 0,
+         };
+ 
+-        if bind(fd, &addr as *const _ as *const sockaddr, std::mem::size_of::<sockaddr_in6>() as u32) != 0 {
++        if bind(fd, &addr as *const _ as *const sockaddr, std::mem::size_of_val(&addr) as libc::socklen_t) != 0 {
+             return Err(io::Error::last_os_error());
+         }
+ 
+@@ -141,7 +141,7 @@
+             sin_zero: [0u8; _],
+         };
+ 
+-        if bind(fd, &addr as *const _ as *const sockaddr, std::mem::size_of::<sockaddr_in6>() as u32) != 0 {
++        if bind(fd, &addr as *const _ as *const sockaddr, std::mem::size_of_val(&addr) as libc::socklen_t) != 0 {
+             return Err(io::Error::last_os_error());
+         }
+ 
+--- a/carplay/catplay_carplay/Cargo.toml
++++ b/carplay/catplay_carplay/Cargo.toml
+@@ -14,7 +14,7 @@
+ catplay_tracing = { path = "../../core/catplay_tracing" }
+ catplay_plist = { path = "../../core/catplay_plist" }
+ catplay_ring = { path = "../catplay_ring" }
+-catplay_audio = { path = "../catplay_audio" }
++catplay_audio = { path = "../catplay_audio", default-features = false }
+ 
+ catplay_tokio = { path = "../../async/catplay_tokio" }
+ catplay_iap2_client = { path = "../../async/catplay_iap2_client" }
+--- a/carplay/catplay_carplay/src/events/events_client.rs
++++ b/carplay/catplay_carplay/src/events/events_client.rs
+@@ -74,7 +74,7 @@
+ 
+     fn init_stream(&mut self, stream: &mut TcpStream) -> Result<(), Self::Error> {
+         stream.set_nodelay(true)?;
+-        std::os::linux::net::TcpStreamExt::set_quickack(stream, true)?;
++        std::os::android::net::TcpStreamExt::set_quickack(stream, true)?;
+ 
+         Ok(())
+     }
+--- a/carplay/catplay_carplay/src/events/events_server.rs
++++ b/carplay/catplay_carplay/src/events/events_server.rs
+@@ -134,7 +134,7 @@
+ 
+     fn init_stream(&mut self, stream: &mut TcpStream) -> Result<(), Self::Error> {
+         stream.set_nodelay(true)?;
+-        std::os::linux::net::TcpStreamExt::set_quickack(stream, true)?;
++        std::os::android::net::TcpStreamExt::set_quickack(stream, true)?;
+ 
+         Ok(())
+     }
+--- a/carplay/catplay_carplay/src/rtsp_session/rtsp_receiver.rs
++++ b/carplay/catplay_carplay/src/rtsp_session/rtsp_receiver.rs
+@@ -124,7 +124,7 @@
+ 
+     fn init_stream(&mut self, stream: &mut TcpStream) -> Result<(), Self::Error> {
+         stream.set_nodelay(true)?;
+-        std::os::linux::net::TcpStreamExt::set_quickack(stream, true)?;
++        std::os::android::net::TcpStreamExt::set_quickack(stream, true)?;
+ 
+         Ok(())
+     }
+--- a/carplay/catplay_carplay/src/rtsp_session/rtsp_transmitter.rs
++++ b/carplay/catplay_carplay/src/rtsp_session/rtsp_transmitter.rs
+@@ -105,7 +105,7 @@
+ 
+     fn init_stream(&mut self, stream: &mut TcpStream) -> Result<(), Self::Error> {
+         stream.set_nodelay(true)?;
+-        std::os::linux::net::TcpStreamExt::set_quickack(stream, true)?;
++        std::os::android::net::TcpStreamExt::set_quickack(stream, true)?;
+ 
+         Ok(())
+     }
+--- a/carplay/catplay_ring/src/ring_storage.rs
++++ b/carplay/catplay_ring/src/ring_storage.rs
+@@ -205,11 +205,12 @@
+ 
+ #[cfg(unix)]
+ fn create_backing_fd() -> Option<libc::c_int> {
++    #[cfg(not(target_os = "android"))]
+     if let Some(fd) = shm_open_unique() {
+         return Some(fd);
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     if let Some(fd) = memfd_create_unique() {
+         return Some(fd);
+     }
+@@ -217,7 +218,7 @@
+     None
+ }
+ 
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "android")))]
+ fn shm_open_unique() -> Option<libc::c_int> {
+     use std::ffi::CString;
+     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+@@ -244,7 +245,7 @@
+     None
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ fn memfd_create_unique() -> Option<libc::c_int> {
+     use std::ffi::CString;
+     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+--- a/core/catplay_bonjour/src/raw/mdns_announcer.rs
++++ b/core/catplay_bonjour/src/raw/mdns_announcer.rs
+@@ -151,7 +151,7 @@
+     }
+ 
+     fn set_reuse_port(fd: std::os::fd::RawFd) -> io::Result<()> {
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "android"))]
+         {
+             let ret = unsafe {
+                 libc::setsockopt(
+@@ -171,7 +171,7 @@
+     }
+ 
+     fn bind_to_device(fd: std::os::fd::RawFd, iface: &str) -> io::Result<()> {
+-        #[cfg(target_os = "linux")]
++        #[cfg(any(target_os = "linux", target_os = "android"))]
+         {
+             let iface_c = CString::new(iface)?;
+             let ret = unsafe {
+--- a/core/catplay_bonjour/src/raw/mdns_backend.rs
++++ b/core/catplay_bonjour/src/raw/mdns_backend.rs
+@@ -486,7 +486,8 @@
+         }
+         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+ 
+-        let groups = (libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV6_IFADDR | libc::RTMGRP_LINK) as u32;
++        // linux/rtnetlink.h: RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR | RTMGRP_LINK
++        let groups = 0x10 | 0x100 | 1;
+         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+         addr.nl_family = libc::AF_NETLINK as u16;
+         addr.nl_pid = 0;
+--- a/core/catplay_hap/build.rs
++++ b/core/catplay_hap/build.rs
+@@ -34,7 +34,7 @@
+ 
+         // ARMv8-A (+SVE) and ARMv4/v7
+         ("aarch64", "linux") => "asm/chacha-armv8-linux.S",
+-        ("arm", "linux") => "asm/chacha-armv4-linux.S",
++        ("arm", "linux" | "android") => "asm/chacha-armv4-linux.S",
+ 
+         // MIPS 32/64
+         ("mips", "linux") | ("mipsel", "linux") => "asm/chacha-mips-o32.S",
+--- a/core/catplay_hap/src/aes/ctr_kernel.rs
++++ b/core/catplay_hap/src/aes/ctr_kernel.rs
+@@ -915,6 +915,12 @@
+     unsafe { *libc::__errno_location() }
+ }
+ 
++#[cfg(target_os = "android")]
++#[inline]
++fn errno() -> i32 {
++    unsafe { *libc::__errno() }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use catplay_tracing::logger::setup_test_logger;
+--- a/core/catplay_hap/src/fast_chacha/cpucaps/mod.rs
++++ b/core/catplay_hap/src/fast_chacha/cpucaps/mod.rs
+@@ -26,10 +26,10 @@
+ //! - arm, aarch64: Uses the `arm` submodule for ARM CPUs.
+ //! - mips, mips32r6, mips64, mips64r6: Uses the `mips` submodule for MIPS CPUs.
+ //! - Others: Uses the `fallback` submodule as a generic implementation.
+-#[cfg(all(target_os = "linux", not(target_arch = "x86"), not(target_arch = "x86_64")))]
++#[cfg(all(any(target_os = "linux", target_os = "android"), not(target_arch = "x86"), not(target_arch = "x86_64")))]
+ mod hwcap;
+ /// Re-export all public items from the `hwcap` module for Linux.
+-#[cfg(all(target_os = "linux", not(target_arch = "x86"), not(target_arch = "x86_64")))]
++#[cfg(all(any(target_os = "linux", target_os = "android"), not(target_arch = "x86"), not(target_arch = "x86_64")))]
+ pub use hwcap::get_auxv;
+ 
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]

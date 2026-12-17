@@ -3,4 +3,5 @@
     <!-- No battery hardware: hide the top-level Battery entry, which
          otherwise just says "Problem reading the battery meter." -->
     <bool name="config_show_top_level_battery">false</bool>
+    <bool name="config_show_app_info_settings_battery">false</bool>
 </resources>

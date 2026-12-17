@@ -1,0 +1,48 @@
+# Userdebug starts an interactive serial shell during init. Shut it down before
+# Android starts, and keep kernel warnings/errors on UART without losing dmesg.
+on early-fs
+    stop console
+    write /proc/sys/kernel/printk 5
+
+# Choose once per boot. A dummy supplies HPD, but not necessarily sink power.
+# Headless boot does not require the HDMI HAL to update the legacy switches.
+on property:ro.persistent_properties.ready=true
+    exec u:r:su:s0 root root -- /system/bin/sh -c "if grep -qx 1 /sys/module/hdmi_drv/parameters/sheldon_hpd || grep -qx 1 /sys/class/switch/cec_hdmi/state || grep -qx 1 /sys/class/switch/hdmi/state; then setprop vendor.carplay.active 0; else setprop vendor.carplay.active 1; fi"
+
+on property:vendor.carplay.active=0
+    setprop sys.usb.config adb
+
+on property:vendor.carplay.active=1
+    insmod /vendor/lib/modules/iap2_char.ko
+    insmod /vendor/lib/modules/iap2_usb_bulk.ko
+    insmod /vendor/lib/modules/iap2_scan.ko
+    insmod /vendor/lib/modules/iap2_hid.ko
+    insmod /vendor/lib/modules/g_iphone.ko
+    insmod /vendor/lib/modules/hid-multitouch.ko
+    mount debugfs debugfs /sys/kernel/debug
+    write /proc/sys/net/ipv6/conf/default/disable_ipv6 0
+    mkdir /data/vendor/carplay 0700 root root
+    exec u:r:su:s0 root root -- /system/bin/ip -6 rule del oif usb0 lookup main pref 5000
+    exec u:r:su:s0 root root -- /system/bin/ip -6 rule add oif usb0 lookup main pref 5000
+    setprop sys.usb.config none
+
+on property:sys.usb.config=adb && property:vendor.carplay.active=1
+    setprop sys.usb.config none
+
+# Runs after the stock teardown. Without FunctionFS, adbd is TCP only.
+on property:sys.usb.config=none && property:vendor.carplay.active=1
+    umount /dev/usb-ffs/adb
+    start adbd
+    start vendor.catplay
+
+on property:sys.boot_completed=1 && property:vendor.carplay.active=1
+    start vendor.catplay
+
+on property:sys.boot_completed=1
+    exec_background u:r:su:s0 shell shell -- /system/bin/sh /system/etc/carplay/defaults.sh
+
+service vendor.catplay /system/bin/logwrapper /system/bin/catplay_android
+    user root
+    group root
+    seclabel u:r:su:s0
+    disabled

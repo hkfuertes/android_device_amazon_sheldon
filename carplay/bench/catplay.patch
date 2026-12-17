@@ -1,0 +1,111 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -370,12 +370,14 @@
+  "catplay_carplay",
+  "catplay_csm",
+  "catplay_hap",
++ "catplay_hid",
+  "catplay_iap2_bt",
+  "catplay_iap2_client",
+  "catplay_iap2_usb",
+  "catplay_iap2_usb_gadget",
+  "catplay_iap2_usb_host",
+  "catplay_mfi",
++ "catplay_tracing",
+  "catplay_util",
+  "futures",
+  "log",
+--- a/carplay/catplay_carplay/Cargo.toml
++++ b/carplay/catplay_carplay/Cargo.toml
+@@ -14,7 +14,7 @@
+ catplay_tracing = { path = "../../core/catplay_tracing" }
+ catplay_plist = { path = "../../core/catplay_plist" }
+ catplay_ring = { path = "../catplay_ring" }
+-catplay_audio = { path = "../catplay_audio" }
++catplay_audio = { path = "../catplay_audio", default-features = false }
+ 
+ catplay_tokio = { path = "../../async/catplay_tokio" }
+ catplay_iap2_client = { path = "../../async/catplay_iap2_client" }
+--- a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
++++ b/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
+@@ -359,6 +359,11 @@
+                 features |= AirPlayFeature::HK_PAIRING_AND_ENCRYPT;
+ 
+                 features |= AirPlayFeature::AUDIO_AAC_LC;
++                if std::env::var_os("LG_CAPS").is_some() {
++                    features.remove(AirPlayFeature::ROTATE | AirPlayFeature::AUDIO_AAC_LC
++                        | AirPlayFeature::AUDIO_UNENCRYPTED | AirPlayFeature::UNIFIED_BONJOUR);
++                    assert_eq!(features.bits(), 416679199360);
++                }
+             }
+             AirPlayReceiverProfile::AppleTV => {
+                 features |= AirPlayFeature::AUDIO;
+--- a/catplay_carplay_rx_gadget/Cargo.toml
++++ b/catplay_carplay_rx_gadget/Cargo.toml
+@@ -4,6 +4,8 @@
+ edition = "2024"
+ 
+ [dependencies]
++catplay_hid = { path = "../carplay/catplay_hid" }
++catplay_tracing = { path = "../core/catplay_tracing" }
+ catplay_iap2_usb_host = { path = "../usb/catplay_iap2_usb_host" }
+ catplay_iap2_usb = { path = "../usb/catplay_iap2_usb" }
+ catplay_iap2_usb_gadget = { path = "../usb/catplay_iap2_usb_gadget", optional = true }
+@@ -17,7 +19,7 @@
+ catplay_mfi = { path = "../core/catplay_mfi" }
+ 
+ async-trait = "0.1.89"
+-tokio = { version = "1.48.0", features = ["rt", "signal"] }
++tokio = { version = "1.48.0", features = ["rt", "signal", "macros", "time"] }
+ 
+ log = "0.4.28"
+ macaddr = "1.0.1"
+--- a/core/catplay_hap/build.rs
++++ b/core/catplay_hap/build.rs
+@@ -124,6 +124,8 @@
+         "#ifndef OPENSSL_HEADER_ASM_BASE_H\n\
+          #define OPENSSL_HEADER_ASM_BASE_H\n\
+          #define _CET_ENDBR\n\
++         #define AARCH64_SIGN_LINK_REGISTER hint #25\n\
++         #define AARCH64_VALIDATE_LINK_REGISTER hint #29\n\
+          #endif\n",
+     )
+     .expect("failed to write OUT_DIR/openssl/asm_base.h");
+--- a/usb/catplay_iap2_usb_gadget/src/accessory_gadget.rs
++++ b/usb/catplay_iap2_usb_gadget/src/accessory_gadget.rs
+@@ -381,10 +381,31 @@
+ 
+                 debug!("iPhone detected, sending role switch");
+ 
+-                // Possibly do iphone.get_capabilities() as well
+-                iphone
+-                    .offer_power_capability(500, Self::TIMEOUT_ROLE_SWITCH_REQUEST)
+-                    .map_err(AccessoryError::PhoneRejectedRoleSwitch)?;
++                if std::env::var_os("LG_USB").is_some() {
++                    let handle = iphone.open().map_err(AccessoryError::PhoneRejectedRoleSwitch)?;
++                    let desc = iphone.device().device_descriptor().map_err(|e| AccessoryError::PhoneRejectedRoleSwitch(e.into()))?;
++                    if (desc.vendor_id(), desc.product_id(), desc.num_configurations()) != (0x05ac, 0x12a8, 4) {
++                        return AccessoryError::PhoneRejectedRoleSwitch(GadgetError::Timeout).into();
++                    }
++                    handle.set_active_configuration(2).map_err(|e| AccessoryError::PhoneRejectedRoleSwitch(e.into()))?;
++                    eprintln!("LG USB config=2");
++                    // LG 10.2 reads all 12 input reports after the iPod audio and HID probes.
++                    handle.detach_kernel_driver(2).map_err(|e| AccessoryError::PhoneRejectedRoleSwitch(e.into()))?;
++                    handle.claim_interface(2).map_err(|e| AccessoryError::PhoneRejectedRoleSwitch(e.into()))?;
++                    let mut buf = [0; 768];
++                    for (n, len) in [6,10,14,18,26,50,96,194,258,386,514,768].into_iter().enumerate() {
++                        handle.read_control(0xa1, 1, 0x101+n as u16, 2, &mut buf[..len], Self::TIMEOUT_ROLE_SWITCH_REQUEST)
++                            .map_err(|e| AccessoryError::PhoneRejectedRoleSwitch(e.into()))?;
++                    }
++                    eprintln!("LG USB 12 HID input reports");
++                    tokio::time::sleep(Duration::from_millis(96)).await;
++                    let caps = iphone.get_capabilities(Self::TIMEOUT_ROLE_SWITCH_REQUEST).map_err(AccessoryError::PhoneRejectedRoleSwitch)?;
++                    eprintln!("LG USB capabilities={caps:02x?}");
++                    tokio::time::sleep(Duration::from_millis(285)).await;
++                } else {
++                    iphone.offer_power_capability(500, Self::TIMEOUT_ROLE_SWITCH_REQUEST)
++                        .map_err(AccessoryError::PhoneRejectedRoleSwitch)?;
++                }
+                 iphone
+                     .role_switch(true, Self::TIMEOUT_ROLE_SWITCH_REQUEST)
+                     .map_err(AccessoryError::PhoneRejectedRoleSwitch)?;

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "sheldon-headless-composer",
+    init_rc: ["sheldon-headless-composer.rc"],
+    defaults: ["hidl_defaults"],
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: ["composer.cpp"],
+    header_libs: ["android.hardware.graphics.composer@2.1-passthrough"],
+    shared_libs: [
+        "android.hardware.graphics.composer@2.1",
+        "android.hardware.graphics.composer@2.1-resources",
+        "libbase",
+        "libbinder",
+        "libcutils",
+        "libfmq",
+        "libhardware",
+        "libhidlbase",
+        "libhwc2onfbadapter",
+        "liblog",
+        "libsync",
+        "libutils",
+    ],
+}

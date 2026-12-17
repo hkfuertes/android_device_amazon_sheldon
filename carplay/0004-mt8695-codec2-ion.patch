@@ -1,0 +1,17 @@
+Use the same ION heap selection in flattened and packaged software codecs.
+Sheldon's highest-priority ION heap is secure and cannot be mapped by the CPU.
+
+diff --git a/media/codec2/vndk/C2Store.cpp b/media/codec2/vndk/C2Store.cpp
+--- a/media/codec2/vndk/C2Store.cpp
++++ b/media/codec2/vndk/C2Store.cpp
+@@ -865,7 +865,9 @@
+                     me.set().allocFlags = defaultFlags;
+                     me.set().minAlignment = defaultAlign;
+ #else
+-                    me.set().heapMask = ~0;
++                    static const int32_t heapMask = property_get_int32(
++                            "ro.com.android.media.swcodec.ion.heapmask", -1);
++                    me.set().heapMask = heapMask;
+                     me.set().allocFlags = 0;
+                     me.set().minAlignment = 0;
+ #endif

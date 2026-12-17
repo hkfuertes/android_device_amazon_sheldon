@@ -1,0 +1,211 @@
+Subject: [PATCH] scrcpy 5.0.1: optional Sheldon YV12 input for MTK AVC
+
+Render into YV12 at the negotiated size. Pace sub-60 Hz displays on the
+GL thread, not in the codec, so a static keyframe request still works.
+Wait for SPS/PPS before recording PCM.
+
+diff --git a/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java b/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
+index 9645bbbdc54fae5dd4adfec79cddb970ae51487d..a362f649f6a678a07ef3fb7ec48aaa91215c0e26 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/audio/AudioRawRecorder.java
+@@ -36,6 +36,7 @@ public final class AudioRawRecorder implements AsyncProcessor {
+
+         try {
+             try {
++                com.genymobile.scrcpy.video.Gpu.beforeAudio();
+                 capture.start();
+             } catch (Throwable t) {
+                 // Notify the client that the audio could not be captured
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/Gpu.java b/server/src/main/java/com/genymobile/scrcpy/video/Gpu.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..9006037a53ab7266b9861e831edeffdfadf6c271
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/video/Gpu.java
+@@ -0,0 +1,129 @@
++package com.genymobile.scrcpy.video;
++
++import android.graphics.ImageFormat;
++import android.graphics.SurfaceTexture;
++import android.hardware.HardwareBuffer;
++import android.media.Image;
++import android.media.ImageWriter;
++import android.media.MediaCodec;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.view.Surface;
++
++import java.io.IOException;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.FutureTask;
++import java.util.concurrent.TimeUnit;
++
++// The daemon supplies SHELDON_GPU and requests IDRs on stdin.
++public final class Gpu implements AutoCloseable {
++    private static final String LIB = System.getenv("SHELDON_GPU");
++    private static final CountDownLatch CONFIG = new CountDownLatch(1);
++    static boolean enabled() { return LIB != null; }
++    static void configured() { CONFIG.countDown(); }
++    public static void beforeAudio() throws IOException {
++        if (!enabled()) return;
++        try {
++            if (!CONFIG.await(5, TimeUnit.SECONDS)) throw new IOException("No AVC config");
++        } catch (InterruptedException e) { throw new IOException(e); }
++    }
++
++    private static native int init(int w, int h);
++    private static native void render(HardwareBuffer dst, float[] mat);
++    private static native void release();
++    private final HandlerThread thread = new HandlerThread("YV12");
++    private final float[] matrix = new float[16];
++    private Handler handler;
++    private SurfaceTexture input;
++    private Surface source;
++    private ImageWriter writer;
++    private MediaCodec encoder;
++    private boolean hasFrame;
++    private final int width, height;
++    private final long intervalNs;
++    private long nextFrameNs;
++    private boolean pending;
++
++    Gpu(int width, int height, float maxFps) {
++        this.width = width;
++        this.height = height;
++        // The panel already paces 60 Hz. A second codec limiter can swallow a requested IDR.
++        intervalNs = maxFps > 0 && maxFps < 60 ? (long) (1_000_000_000d / maxFps) : 0;
++    }
++
++    Surface start(Surface sink, MediaCodec codec) throws IOException {
++        System.load(LIB);
++        encoder = codec;
++        thread.start();
++        handler = new Handler(thread.getLooper());
++        FutureTask<Surface> task = new FutureTask<>(() -> {
++            writer = new ImageWriter.Builder(sink).setMaxImages(3)
++                    .setHardwareBufferFormat(ImageFormat.YV12)
++                    .setUsage(HardwareBuffer.USAGE_GPU_COLOR_OUTPUT | HardwareBuffer.USAGE_VIDEO_ENCODE
++                            | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE).build();
++            input = new SurfaceTexture(init(width, height));
++            input.setDefaultBufferSize(width, height);
++            source = new Surface(input);
++            input.setOnFrameAvailableListener(tex -> {
++                tex.updateTexImage();
++                tex.getTransformMatrix(matrix);
++                hasFrame = true;
++                if (pending) return;
++                long waitNs = nextFrameNs - System.nanoTime();
++                if (intervalNs == 0 || waitNs <= 0) {
++                    draw();
++                } else {
++                    // Coalesce updates, but still deliver the final frame if the UI goes idle.
++                    pending = true;
++                    handler.postDelayed(this::draw, (waitNs + 999_999) / 1_000_000);
++                }
++            }, handler);
++            handler.postDelayed(this::poll, 50);
++            return source;
++        });
++        handler.post(task);
++        try { return task.get(); } catch (Exception e) { throw new IOException(e); }
++    }
++
++    private void poll() {
++        try {
++            if (hasFrame && System.in.available() > 0 && System.in.read() == 'K') {
++                Bundle b = new Bundle();
++                b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
++                encoder.setParameters(b);
++                if (!pending) draw();
++            }
++        } catch (IOException e) { return; }
++        handler.postDelayed(this::poll, 50);
++    }
++
++    private void draw() {
++        pending = false;
++        if (intervalNs != 0) {
++            long now = System.nanoTime();
++            if (nextFrameNs == 0 || now - nextFrameNs >= intervalNs) nextFrameNs = now;
++            nextFrameNs += intervalNs;
++        }
++        Image image = writer.dequeueInputImage();
++        try (HardwareBuffer buffer = image.getHardwareBuffer()) {
++            if (buffer.getFormat() != ImageFormat.YV12 || buffer.getWidth() != width
++                    || buffer.getHeight() != height) throw new IllegalStateException("unexpected buffer");
++            render(buffer, matrix);
++        }
++        image.setTimestamp(System.nanoTime());
++        writer.queueInputImage(image);
++    }
++
++    @Override public void close() {
++        if (handler == null) return;
++        handler.postAtFrontOfQueue(() -> {
++            if (source != null) source.release();
++            if (input != null) { input.release(); release(); }
++            if (writer != null) writer.close();
++            thread.quit();
++        });
++        try { thread.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
++        if (thread.isAlive()) throw new IllegalStateException("GPU thread stuck");
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+index 539681b4eea5a27b41e3ff8358e411b4b78c957e..5409d19912e798f7188bf2235dc68e6389674141 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -121,13 +121,18 @@ public class SurfaceEncoder implements AsyncProcessor {
+                 format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
+
+                 Surface surface = null;
++                String expected = System.getenv("SHELDON_SIZE");
++                if (expected != null && !expected.equals(size.getWidth() + "x" + size.getHeight())) {
++                    throw new IOException("Car requested " + expected + ", got " + size);
++                }
++                Gpu gpu = Gpu.enabled() ? new Gpu(size.getWidth(), size.getHeight(), maxFps) : null;
+                 boolean mediaCodecStarted = false;
+                 boolean captureStarted = false;
+                 try {
+                     mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                     surface = mediaCodec.createInputSurface();
+
+-                    capture.start(surface);
++                    capture.start(gpu == null ? surface : gpu.start(surface, mediaCodec));
+                     captureStarted = true;
+
+                     mediaCodec.start();
+@@ -169,6 +174,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+                     if (captureStarted) {
+                         capture.stop();
+                     }
++                    if (gpu != null) gpu.close();
+                     if (mediaCodecStarted) {
+                         try {
+                             mediaCodec.stop();
+@@ -268,6 +274,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+
+                     ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
+                     streamer.writePacket(codecBuffer, bufferInfo);
++                    if (isConfig) Gpu.configured();
+                 }
+             } finally {
+                 if (outputBufferId >= 0) {
+@@ -319,7 +326,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+         }
+         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DEFAULT_I_FRAME_INTERVAL);
+         // display the very first frame, and recover from bad quality when no new frames
+-        format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_FRAME_DELAY_US); // µs
++        if (!Gpu.enabled()) format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_FRAME_DELAY_US); // µs
+         if (Build.VERSION.SDK_INT >= AndroidVersions.API_23_ANDROID_6_0) {
+             // real-time priority
+             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+@@ -328,7 +335,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+             // output 1 frame as soon as 1 frame is queued
+             format.setInteger(MediaFormat.KEY_LATENCY, 1);
+         }
+-        if (maxFps > 0) {
++        if (maxFps > 0 && !Gpu.enabled()) {
+             // The key existed privately before Android 10:
+             // <https://android.googlesource.com/platform/frameworks/base/+/625f0aad9f7a259b6881006ad8710adce57d1384%5E%21/>
+             // <https://github.com/Genymobile/scrcpy/issues/488#issuecomment-567321437>

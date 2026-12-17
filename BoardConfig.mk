@@ -103,11 +103,14 @@ TARGET_VENDOR_PROP += $(DEVICE_PATH)/vendor.prop
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/rootdir/etc/fstab.mt8695
 TARGET_OTA_ASSERT_DEVICE := sheldon,sheldonp
 
-# Screen
-# Tablet UI: 240dpi => sw >= 600dp, Settings goes two-pane (verified on-device).
-# Must live here: BoardConfig is read after the product mk and would override it.
-ifeq ($(TARGET_PRODUCT),lineage_sheldon_tab)
+ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
+# Headless 720p bootstrap mode, resized after CarPlay negotiation.
 TARGET_SCREEN_DENSITY := 240
+TARGET_KERNEL_EXT_MODULE_ROOT := device/amazon/sheldon/carplay
+TARGET_KERNEL_EXT_MODULES := g_iphone:kbuild hid_multitouch:kbuild
+BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/carplay/headless/sepolicy
+BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/carplay/magisk/boot.mk
+BOARD_COPY_BOOT_IMAGE_TO_TARGET_FILES := true
 else
 TARGET_SCREEN_DENSITY := 320
 endif

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <!-- No print spooler or backup transport in the car build. -->
+    <unavailable-feature name="android.software.print" />
+    <unavailable-feature name="android.software.backup" />
+    <unavailable-feature name="android.software.nfc.beam" />
+</permissions>

@@ -1,0 +1,41 @@
+--- a/drd.c
++++ b/drd.c
+@@ -156,7 +156,15 @@
+ 
+ 	spin_unlock_irqrestore(&hsotg->lock, flags);
+ 
+-	if (!already && hsotg->dr_mode == USB_DR_MODE_OTG)
++	/*
++	 * A bus-powered device that becomes host (Apple CarPlay 0x51 role
++	 * switch) still sees the peer's VBUS, so ASESVLD is already set and
++	 * dwc2_ovr_avalid() returns -EALREADY. Force the core mode anyway
++	 * whenever it does not match the requested role.
++	 */
++	if ((!already ||
++	     (role == USB_ROLE_HOST) != !!dwc2_is_host_mode(hsotg)) &&
++	    hsotg->dr_mode == USB_DR_MODE_OTG)
+ 		/* This will raise a Connector ID Status Change Interrupt */
+ 		dwc2_force_mode(hsotg, role == USB_ROLE_HOST);
+ 
+--- a/params.c
++++ b/params.c
+@@ -373,7 +373,7 @@
+ 	{ /* end: all zeroes */ }
+ };
+ MODULE_DEVICE_TABLE(pci, dwc2_pci_ids);
+-EXPORT_SYMBOL_GPL(dwc2_pci_ids);
++/* The built-in dwc2 already exports the PCI table. */
+ 
+ static void dwc2_set_param_otg_cap(struct dwc2_hsotg *hsotg)
+ {
+--- a/platform.c
++++ b/platform.c
+@@ -24,7 +24,7 @@
+ #include "hcd.h"
+ #include "debug.h"
+ 
+-static const char dwc2_driver_name[] = "dwc2";
++static const char dwc2_driver_name[] = "dwc2_bench";
+ 
+ /*
+  * Check the dr_mode against the module configuration and hardware

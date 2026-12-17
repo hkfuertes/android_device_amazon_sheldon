@@ -1,0 +1,3 @@
+# Overlay is a special access, not a runtime permission. Respect explicit app-op choices.
+on property:sys.boot_completed=1
+    exec_background u:r:su:s0 shell shell -- /system/bin/sh -c "if cmd appops get --user 0 com.carlink.app SYSTEM_ALERT_WINDOW | grep -q '^No operations'; then cmd appops set --user 0 com.carlink.app SYSTEM_ALERT_WINDOW allow; fi"

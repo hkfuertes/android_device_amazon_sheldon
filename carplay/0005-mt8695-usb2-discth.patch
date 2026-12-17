@@ -1,0 +1,48 @@
+Subject: [PATCH] mt8695: set the USB2 disconnect threshold on Sheldon port 0
+
+Backport mediatek,discth from mainline T-PHY and match sheldon-kernel
+00611b5. Preserve SQTH and all other bits. Report the previous setting
+at boot for comparison with the LG USB disconnects.
+
+--- a/drivers/phy/mediatek/phy-mtk-tphy.c
++++ b/drivers/phy/mediatek/phy-mtk-tphy.c
+@@ -73,6 +73,7 @@
+ #define U3P_USBPHYACR6		0x018
+ #define PA6_RG_U2_BC11_SW_EN		BIT(23)
+ #define PA6_RG_U2_OTG_VBUSCMP_EN	BIT(20)
++#define PA6_RG_U2_DISCTH	GENMASK(7, 4)
+ #define PA6_RG_U2_SQTH		GENMASK(3, 0)
+ #define PA6_RG_U2_SQTH_VAL(x)	(0xf & (x))
+ 
+@@ -481,7 +482,7 @@
+ 	struct u2phy_banks *u2_banks = &instance->u2_banks;
+ 	void __iomem *com = u2_banks->com;
+ 	u32 index = instance->index;
+-	u32 tmp;
++	u32 tmp, discth;
+ 	u32 intr_cal = 0;
+ 
+ 	/* switch to USB function. (system register, force ip into usb mode) */
+@@ -569,6 +570,12 @@
+ 	tmp &= ~PA6_RG_U2_BC11_SW_EN;	/* DP/DM BC1.1 path Disable */
+ 	tmp &= ~PA6_RG_U2_SQTH;
+ 	tmp |= PA6_RG_U2_SQTH_VAL(2);
++	if (!of_property_read_u32(instance->phy->dev.of_node, "mediatek,discth",
++				  &discth) && discth && discth <= 15) {
++		dev_info(tphy->dev, "PHY%u USB2 DISCTH %u -> %u\n", index,
++			 (u32)((tmp & PA6_RG_U2_DISCTH) >> 4), discth);
++		tmp = (tmp & ~PA6_RG_U2_DISCTH) | (discth << 4);
++	}
+ 	writel(tmp, com + U3P_USBPHYACR6);
+ 
+ 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
+--- a/arch/arm/boot/dts/sheldon.dts
++++ b/arch/arm/boot/dts/sheldon.dts
+@@ -626,6 +626,7 @@
+ };
+ 
+ &u2port0 {
++	mediatek,discth = <15>;
+ 	eye-patten-vrt-vref-sel = <0x4>;
+ 	eye-patten-term-vref-sel = <0x4>;
+ 	eye-patten-hstx-srctrl = <0x3>;

@@ -6,3 +6,27 @@
 
 soong_namespace {
 }
+
+// Limit the exclusions to the car product. Keep the standard Wi-Fi profile's
+// telephony stack and providers, even when removing their user-facing apps.
+override_android_app {
+    name: "SheldonCarProvision",
+    base: "Provision",
+    overrides: [
+        "LineageSetupWizard",
+        "Backgrounds",
+        "BasicDreams",
+        "BuiltInPrintService",
+        "Contacts",
+        "EasterEgg",
+        "EmergencyInfo",
+        "ExactCalculator",
+        "LiveWallpapersPicker",
+        "NfcNci",
+        "PhotoTable",
+        "PrintRecommendationService",
+        "PrintSpooler",
+        "QuickAccessWallet",
+        "Updater",
+    ],
+}

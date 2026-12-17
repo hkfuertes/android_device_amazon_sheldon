@@ -1,0 +1,15 @@
+Subject: [PATCH] mt8695: stop printing VENC lock and power traces per frame
+
+Leave error reporting and global printk levels alone. Match the decoder's
+opt-in MT8695_VCODEC_DEBUG instead of forcing synchronous UART output.
+
+diff --git a/drivers/misc/mediatek/videocodec/mt8695/venc_kernel_driver.c b/drivers/misc/mediatek/videocodec/mt8695/venc_kernel_driver.c
+--- a/drivers/misc/mediatek/videocodec/mt8695/venc_kernel_driver.c
++++ b/drivers/misc/mediatek/videocodec/mt8695/venc_kernel_driver.c
+@@ -112,6 +112,5 @@
+ static VAL_UINT32_T gLockTimeOutCount;
+ 
+-#define MT8695_VCODEC_DEBUG
+ #ifdef MT8695_VCODEC_DEBUG
+ #undef VCODEC_DEBUG
+ #define VCODEC_DEBUG printk

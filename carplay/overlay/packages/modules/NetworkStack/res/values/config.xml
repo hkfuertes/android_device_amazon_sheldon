@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Car uses InProcessNetworkStack, not the package targeted by Lineage's RRO. -->
+    <bool name="config_dhcp_client_hostname">true</bool>
+</resources>

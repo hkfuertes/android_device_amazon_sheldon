@@ -21,10 +21,13 @@ include device/amazon/sheldon/carplay/common.mk
 PRODUCT_PACKAGES += SheldonCarProvision AudioFX Eleven CarLink SheldonMagisk
 PRODUCT_PACKAGE_OVERLAYS += $(LOCAL_PATH)/carplay/overlay
 PRODUCT_VENDOR_PROPERTIES += persist.vendor.carplay.screen_off=1
+# LK truncates the kernel command line. Supply the Wi-Fi default from system instead.
+PRODUCT_SYSTEM_PROPERTIES += ro.boot.wificountrycode=ES
 # Send pre-encoded dots while Android boots; no local bootanimation to render.
 PRODUCT_SYSTEM_PROPERTIES += ro.config.wallpaper=/system/media/carplay/black.png debug.sf.nobootanimation=1
 
 PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/carplay/settings/default-permissions.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/default-permissions/sheldon-name.xml \
     $(LOCAL_PATH)/carplay/carlink/default-permissions.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/default-permissions/carlink.xml \
     $(LOCAL_PATH)/carplay/black.png:$(TARGET_COPY_OUT_SYSTEM)/media/carplay/black.png \
     $(LOCAL_PATH)/permissions/car.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/sheldon_car.xml

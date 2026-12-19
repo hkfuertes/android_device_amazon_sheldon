@@ -1,0 +1,41 @@
+diff --git a/wpa_supplicant/aidl/sta_iface.cpp b/wpa_supplicant/aidl/sta_iface.cpp
+--- a/wpa_supplicant/aidl/sta_iface.cpp
++++ b/wpa_supplicant/aidl/sta_iface.cpp
+@@ -64,7 +64,6 @@
+ constexpr char kSetBtCoexistenceScanStop[] = "BTCOEXSCAN-STOP";
+ constexpr char kSetSupendModeEnabled[] = "SETSUSPENDMODE 1";
+ constexpr char kSetSupendModeDisabled[] = "SETSUSPENDMODE 0";
+-constexpr char kSetCountryCode[] = "COUNTRY";
+ constexpr uint32_t kExtRadioWorkDefaultTimeoutInSec =
+ 	static_cast<uint32_t>(ISupplicant::EXT_RADIO_WORK_TIMEOUT_IN_SECS);
+ constexpr char kExtRadioWorkNamePrefix[] = "ext:";
+@@ -115,13 +114,6 @@
+ 	return doZeroArgDriverCommand(wpa_s, cmd_str.c_str());
+ }
+ 
+-ndk::ScopedAStatus doOneArgDriverCommand(
+-	struct wpa_supplicant *wpa_s, const char *cmd, const std::string &arg)
+-{
+-	std::string cmd_str = std::string(cmd) + " " + arg;
+-	return doZeroArgDriverCommand(wpa_s, cmd_str.c_str());
+-}
+-
+ void endExtRadioWork(struct wpa_radio_work *work)
+ {
+ 	auto *ework = static_cast<struct wpa_external_work *>(work->ctx);
+@@ -1207,11 +1199,10 @@
+ 	if (code.size() != 2) {
+ 		return createStatus(SupplicantStatusCode::FAILURE_UNKNOWN);
+ 	}
+-	ndk::ScopedAStatus status = doOneArgDriverCommand(
+-		wpa_s, kSetCountryCode,
+-		std::string(std::begin(code), std::end(code)));
+-	if (!status.isOk()) {
+-		return status;
++	// Sheldon has nl80211 but no Android private COUNTRY driver command.
++	const char alpha2[] = { static_cast<char>(code[0]), static_cast<char>(code[1]), 0 };
++	if (!wpa_s->driver->set_country || wpa_drv_set_country(wpa_s, alpha2)) {
++		return createStatus(SupplicantStatusCode::FAILURE_UNKNOWN);
+ 	}
+ 	struct p2p_data *p2p = wpa_s->global->p2p;
+ 	if (p2p) {

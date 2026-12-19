@@ -9,6 +9,26 @@ Car uses CatPlay, not USBMUX or OkCarLink. It starts as a USB device, then
 becomes the host and uses the head unit's NCM interface. The included CarLink
 Android app is separate from this USB transport.
 
+Car uses Android 13's AIDL hostapd and supplicant with the MediaTek chip HAL.
+Its default Wi-Fi country is Spain (`ro.boot.wificountrycode=ES` in
+`lineage_sheldon_car.mk`); set the correct country for your location.
+
+Car uses the last six serial characters for its hostname (`sheldon-123abc`),
+device and Bluetooth names (`Sheldon-123ABC`) and default hotspot SSID.
+The suffix can be visible on local networks. The first migration keeps a
+custom hotspot SSID and password. Wi-Fi Direct naming stays with Android
+and CarLink.
+
+For wireless CarLink, choose **one** of these modes:
+
+- **Wi-Fi Direct:** leave the hotspot off. In CarLink, enable advanced settings
+  and select Connection → CarPlay → Wi-Fi Direct channel → Automatic, 5 GHz.
+  Channel 36 is also available. Direct can keep the stick on a Wi-Fi network.
+- **Car hotspot:** configure a WPA2 hotspot in Android, select the 5 GHz band,
+  enable it, and enter the same network name and password in CarLink. The
+  MT7663 disconnects the Wi-Fi client while hosting the AP. This is a local
+  link, not an Internet uplink. Android can fall back to 2.4 GHz.
+
 During early CarPlay sessions the transmitter loops three pre-encoded H.264
 frames at 800×480, 1024×600, 1280×720 or 1920×1080. Other sizes wait for
 Android. After boot, scrcpy supplies both the display and playback audio.

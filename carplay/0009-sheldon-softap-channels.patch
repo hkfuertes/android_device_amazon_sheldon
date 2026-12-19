@@ -1,0 +1,19 @@
+diff --git a/service/java/com/android/server/wifi/SoftApManager.java b/service/java/com/android/server/wifi/SoftApManager.java
+--- a/service/java/com/android/server/wifi/SoftApManager.java
++++ b/service/java/com/android/server/wifi/SoftApManager.java
+@@ -724,6 +724,15 @@
+             return result;
+         }
+ 
++        // The MT7663 switches from STA to AP before the asynchronous country
++        // change callback refreshes the channel cache. Query the active radio.
++        if (mCurrentSoftApConfiguration.getChannel() == 0
++                && (mCurrentSoftApConfiguration.getBand() & SoftApConfiguration.BAND_5GHZ) != 0
++                && !TextUtils.isEmpty(mCountryCode)) {
++            mCurrentSoftApCapability = ApConfigUtil.updateSoftApCapabilityWithAvailableChannelList(
++                    mCurrentSoftApCapability, mContext, mWifiNative);
++        }
++
+         // Make a copy of configuration for updating AP band and channel.
+         SoftApConfiguration.Builder localConfigBuilder =
+                 new SoftApConfiguration.Builder(mCurrentSoftApConfiguration);

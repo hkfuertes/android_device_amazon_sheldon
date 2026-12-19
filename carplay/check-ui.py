@@ -43,6 +43,12 @@ cmd() {
 content() { echo "$*"; }
 '''
 script = mock + (here / 'defaults.sh').read_text()
+hostname = script.replace('/proc/sys/kernel/hostname', '/dev/stdout')
+for serial, expected in [('G071001234ABC9', 'sheldon-34abc9'), ('short', ''), ('invalid!12345', '')]:
+    result = subprocess.check_output(['sh', '-c', 'getprop() { echo "$SERIAL"; }\n'
+                                      'setprop() { echo "$@"; }\n' + hostname, 'sh', 'hostname'],
+                                     env={'SERIAL': serial}, text=True)
+    assert result.splitlines() == ([expected, 'net.hostname ' + expected] if expected else [])
 first, again = [subprocess.check_output(['sh', '-c', script], env={'DONE': state}, text=True)
                 for state in ('null', '1')]
 assert 'secure sysui_qs_tiles bt,custom(other/.Tile),wifi' in first

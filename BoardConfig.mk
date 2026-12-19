@@ -63,6 +63,15 @@ TARGET_USERIMAGES_USE_EXT4 := true
 
 # HIDL
 DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/manifest.xml
+ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
+# Android 13 AIDL Wi-Fi services supply their own VINTF fragments.
+WPA_SUPPLICANT_VERSION := VER_0_8_X
+BOARD_WPA_SUPPLICANT_DRIVER := NL80211
+BOARD_HOSTAPD_DRIVER := NL80211
+WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
+else
+DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/configs/manifest-wifi-hidl.xml
+endif
 
 # HWUI
 HWUI_COMPILE_FOR_PERF := true

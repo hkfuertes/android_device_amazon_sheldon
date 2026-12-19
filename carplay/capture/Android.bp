@@ -5,21 +5,3 @@ cc_library_shared {
     header_libs: ["jni_headers"],
     cflags: ["-Wall", "-Werror"],
 }
-
-cc_binary {
-    name: "carplay-video",
-    srcs: ["video.cpp"],
-    shared_libs: [
-        "libandroid",
-        "libbase",
-        "libbinder",
-        "libcarplay_gpu",
-        "libgui",
-        "liblog",
-        "libmediandk",
-        "libnativewindow",
-        "libui",
-        "libutils",
-    ],
-    cflags: ["-Wall", "-Werror"],
-}

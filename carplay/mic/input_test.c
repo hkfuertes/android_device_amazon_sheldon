@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+// Run as root under ARM32 QEMU in an isolated network namespace, not on a live car.
+#undef NDEBUG
+#include <assert.h>
+#include <dlfcn.h>
+#include <hardware/audio.h>
+#include <stddef.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    assert(argc == 2 && getuid() == 0);
+    void *lib = dlopen(argv[1], RTLD_NOW);
+    if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
+    hw_module_t *module = dlsym(lib, HAL_MODULE_INFO_SYM_AS_STR);
+    audio_hw_device_t *dev;
+    assert(module && !audio_hw_device_open(module, &dev));
+    struct audio_config cfg = {.sample_rate = 48000};
+    struct audio_stream_in *in;
+    assert(dev->open_input_stream(dev, 1, AUDIO_DEVICE_IN_BUILTIN_MIC, &cfg, &in,
+                                  0, "", AUDIO_SOURCE_MIC) == -EINVAL);
+    assert(cfg.sample_rate == 24000 && cfg.channel_mask == AUDIO_CHANNEL_IN_MONO);
+    assert(!dev->open_input_stream(dev, 1, AUDIO_DEVICE_IN_BUILTIN_MIC, &cfg, &in,
+                                   0, "", AUDIO_SOURCE_MIC));
+    int16_t pcm[480], silence[480] = {0}, tone[480];
+    memset(tone, 42, sizeof(tone));
+    assert(in->common.get_buffer_size(&in->common) == sizeof(pcm));
+    assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
+    assert(!in->common.standby(&in->common));
+    int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "\0sheldon.carplay.mic"};
+    assert(!bind(sock, (void *)&addr, offsetof(struct sockaddr_un, sun_path) + sizeof("sheldon.carplay.mic")));
+    assert(!listen(sock, 1));
+    assert(accept(sock, NULL, NULL) < 0 && errno == EAGAIN);
+    for (int i = 0; i < 2; ++i) {
+        assert(!dev->set_mic_mute(dev, false));
+        assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
+        int peer = accept(sock, NULL, NULL);
+        assert(peer >= 0 && write(peer, tone, sizeof(tone)) == sizeof(tone));
+        assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, tone, sizeof(pcm)));
+        if (!i) {
+            assert(!dev->set_mic_mute(dev, true));
+            assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
+        }
+        assert(!in->common.standby(&in->common));
+        assert(read(peer, pcm, sizeof(pcm)) == 0);
+        close(peer);
+    }
+    dev->close_input_stream(dev, in);
+    audio_hw_device_close(dev);
+    close(sock);
+    puts("CAR_MIC_HAL_OK");
+}

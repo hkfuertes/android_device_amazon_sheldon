@@ -1,4 +1,14 @@
-// Car microphone -> Android apps (Mic) + HDMI panel power (Screen). Run by catplay_android via app_process as shell.
+cc_library_shared {
+    name: "audio.carplay.default",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: ["input.cpp"],
+    header_libs: ["libhardware_headers"],
+    shared_libs: ["liblog"],
+    cflags: ["-Wall", "-Werror"],
+}
+
+// One-shot display power calls only; the mic is handled by AudioFlinger.
 java_library {
     name: "CarplayMic",
     srcs: ["src/**/*.java"],

@@ -1,4 +1,15 @@
 #!/system/bin/sh
+# The kernel hostname and Android property are volatile. Never publish the full serial.
+if [ "$1" = hostname ]; then
+    serial=$(getprop ro.serialno)
+    [ "${#serial}" -gt 6 ] || exit 0
+    suffix=$(printf %s "$serial" | tail -c 6 | tr A-Z a-z)
+    case "$suffix" in *[!a-z0-9]*|'') exit 0 ;; esac
+    echo "sheldon-$suffix" > /proc/sys/kernel/hostname
+    setprop net.hostname "sheldon-$suffix"
+    exit $?
+fi
+
 # Car only. Apply once per user, including upgrades without a data wipe.
 cmd settings put global stay_on_while_plugged_in 7
 [ "$(cmd settings get secure sheldon_car_ui_v1)" = 1 ] && exit 0

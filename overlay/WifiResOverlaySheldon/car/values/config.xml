@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="config_wifi_softap_ieee80211ac_supported">true</bool>
+    <!-- Intersect with regulatory channels, never override them. -->
+    <string name="config_wifiSoftap5gChannelList" translatable="false">36</string>
+</resources>

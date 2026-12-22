@@ -175,9 +175,13 @@ PRODUCT_ENFORCE_RRO_TARGETS := *
 PRODUCT_PACKAGES += \
     FrameworksResOverlaySheldon \
     SimpleDeviceConfigOverlaySheldon \
-    SystemUIResOverlaySheldon \
-    TetheringResOverlaySheldon \
-    WifiResOverlaySheldon
+    SystemUIResOverlaySheldon
+
+ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
+PRODUCT_PACKAGES += TetheringResOverlaySheldonCar WifiResOverlaySheldonCar
+else
+PRODUCT_PACKAGES += TetheringResOverlaySheldon WifiResOverlaySheldon
+endif
 
 # Permissions
 PRODUCT_COPY_FILES += \
@@ -264,5 +268,13 @@ PRODUCT_PACKAGES += \
 include vendor/amazon/sheldon/sheldon-vendor.mk
 ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
 # Fire OS remote submix blocks playback after ~4 writes. Use the packaged AOSP HAL.
-PRODUCT_COPY_FILES := $(filter-out %/audio.r_submix.mt8695.so,$(PRODUCT_COPY_FILES))
+PRODUCT_COPY_FILES := $(filter-out %/audio.r_submix.mt8695.so %/etc/audio_policy_configuration.xml,$(PRODUCT_COPY_FILES))
+PRODUCT_PACKAGES += sheldon_car_audio_policy audio.carplay.default
+
+# Keep the MT7663 driver and chip HAL. Fire OS hostapd lacks a HAL and the
+# 1.1 supplicant cannot create a Wi-Fi Direct group on a requested frequency.
+PRODUCT_COPY_FILES := $(filter-out %/bin/hw/hostapd %/bin/hostapd_cli %/etc/init/hostapd.android.rc %/bin/hw/wpa_supplicant,$(PRODUCT_COPY_FILES))
+PRODUCT_PACKAGES += hostapd hostapd_cli wpa_supplicant
+else
+PRODUCT_PACKAGES += wpa_supplicant.sheldon.rc
 endif

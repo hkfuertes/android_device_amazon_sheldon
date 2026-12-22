@@ -10,3 +10,11 @@ runtime_resource_overlay {
     resource_dirs: ["res"],
     vendor: true,
 }
+
+runtime_resource_overlay {
+    name: "WifiResOverlaySheldonCar",
+    sdk_version: "current",
+    resource_dirs: ["res", "car"],
+    aaptflags: ["--auto-add-overlay"],
+    vendor: true,
+}

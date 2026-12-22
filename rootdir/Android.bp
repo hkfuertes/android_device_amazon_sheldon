@@ -40,6 +40,13 @@ prebuilt_etc {
 }
 
 prebuilt_etc {
+    name: "wpa_supplicant.sheldon.rc",
+    src: "etc/wpa_supplicant.sheldon.rc",
+    sub_dir: "init",
+    vendor: true,
+}
+
+prebuilt_etc {
     name: "init.connectivity.rc",
     src: "etc/init.connectivity.rc",
     sub_dir: "init/hw",

@@ -9,6 +9,11 @@ Car uses CatPlay, not USBMUX or OkCarLink. It starts as a USB device, then
 becomes the host and uses the head unit's NCM interface. The included CarLink
 Android app is separate from this USB transport.
 
+Car reports its default display as finger-operated even with no physical
+touchscreen. This lets CarLink select touch input for scrcpy and the car's
+HID instead of defaulting to rotary focus. To check a new session, look
+for `CarPlay primary input=touch` in CarLink's log.
+
 Car uses Android 13's AIDL hostapd and supplicant with the MediaTek chip HAL.
 Its default Wi-Fi country is Spain (`ro.boot.wificountrycode=ES` in
 `lineage_sheldon_car.mk`); set the correct country for your location.
@@ -19,15 +24,24 @@ The suffix can be visible on local networks. The first migration keeps a
 custom hotspot SSID and password. Wi-Fi Direct naming stays with Android
 and CarLink.
 
-For wireless CarLink, choose **one** of these modes:
+CarLink 1.0.18 defaults to **Car hotspot**. On the first eligible owner boot,
+`CarLinkDefaults` copies Android's saved hotspot name and password into
+CarLink's private preferences. The official APK stays signed by upstream.
+The stock Sheldon hotspot defaults to 5 GHz channel 36; custom SSIDs and
+fixed channels are left alone. No password is embedded in the ROM.
 
-- **Wi-Fi Direct:** leave the hotspot off. In CarLink, enable advanced settings
-  and select Connection → CarPlay → Wi-Fi Direct channel → Automatic, 5 GHz.
-  Channel 36 is also available. Direct can keep the stick on a Wi-Fi network.
-- **Car hotspot:** configure a WPA2 hotspot in Android, select the 5 GHz band,
-  enable it, and enter the same network name and password in CarLink. The
-  MT7663 disconnects the Wi-Fi client while hosting the AP. This is a local
-  link, not an Internet uplink. Android can fall back to 2.4 GHz.
+- CarLink can start the hotspot when connecting, not at every boot. This
+  uses the revocable **Modify system settings** app-op. Hosting disconnects
+  the MT7663 Wi-Fi client. This is a local link, not an Internet uplink.
+- To keep the stick connected to Wi-Fi, select **Wi-Fi Direct** instead
+  and leave the hotspot off. Advanced settings → Connection → CarPlay →
+  Wi-Fi Direct channel supports automatic, 5 GHz and channel 36.
+- CarPlay calls default to **Sound → Call audio plays as → Media**.
+  Android Auto calls still use Bluetooth hands-free.
+- The migration preserves other explicit connection modes and existing
+  credentials. After changing Android's hotspot, update CarLink's saved
+  details too. Clearing CarLink data allows the migration to run again
+  on the next boot.
 
 During early CarPlay sessions the transmitter loops three pre-encoded H.264
 frames at 800×480, 1024×600, 1280×720 or 1920×1080. Other sizes wait for

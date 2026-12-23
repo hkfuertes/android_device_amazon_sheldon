@@ -21,6 +21,7 @@ apply kernel/amazon/mt8695 0006-sheldon-hdmi-cap
 apply frameworks/base 0007-sheldon-no-battery
 apply external/wpa_supplicant_8 0008-sheldon-wifi-country
 apply packages/modules/Wifi 0009-sheldon-softap-channels
+apply frameworks/base 0010-sheldon-car-touchscreen
 
 jar=$here/prebuilt/scrcpy-sheldon.jar
 if [[ ! -s $jar || $here/capture/0001-scrcpy-sheldon-gpu.patch -nt $jar ]]; then

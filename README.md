@@ -34,8 +34,10 @@ fixed channels are left alone. No password is embedded in the ROM.
   uses the revocable **Modify system settings** app-op. Hosting disconnects
   the MT7663 Wi-Fi client. This is a local link, not an Internet uplink.
 - To keep the stick connected to Wi-Fi, select **Wi-Fi Direct** instead
-  and leave the hotspot off. Advanced settings → Connection → CarPlay →
-  Wi-Fi Direct channel supports automatic, 5 GHz and channel 36.
+  and leave the hotspot off. CarLink defaults to **Automatic, 5 GHz** for
+  Direct only if no channel preference is saved. This does not fall back
+  to 2.4 GHz. To allow both bands, select **Automatic** in Advanced
+  settings → Connection → CarPlay → Wi-Fi Direct channel.
 - CarPlay calls default to **Sound → Call audio plays as → Media**.
   Android Auto calls still use Bluetooth hands-free.
 - The migration preserves other explicit connection modes and existing

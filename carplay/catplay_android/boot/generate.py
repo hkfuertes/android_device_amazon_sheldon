@@ -17,7 +17,7 @@ with tarfile.open(sys.argv[1]) as archive:
 for w, h in [(800, 480), (1024, 600), (1280, 720), (1920, 1080)]:
     # The final LineageOS mark, with three cycling indicators (no fictitious percentage).
     base = ffmpeg(logo, '-i', 'pipe:0', '-vf',
-                  f'scale={h}:-2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=gray',
+                  f'scale={h}:-2:flags=bicubic+accurate_rnd,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=gray',
                   '-f', 'rawvideo')
     r = h // 100
     frames = bytearray()
@@ -39,4 +39,8 @@ for w, h in [(800, 480), (1024, 600), (1280, 720), (1920, 1080)]:
     stream = b''.join(b'\x00\x00\x00\x01' + n for n in units)
     decoded = ffmpeg(stream, '-xerror', '-f', 'h264', '-i', 'pipe:0', '-pix_fmt', 'gray', '-f', 'rawvideo')
     assert len(decoded) == 3*w*h and len({decoded[i:i+w*h] for i in range(0, len(decoded), w*h)}) == 3
+    # The logo's black margin must match the padding after decoding.
+    for i in range(0, len(decoded), w*h):
+        edge = i + h//2*w + (w-h)//2
+        assert not any(decoded[edge-16:edge+32])
     Path(__file__).with_name(f'{w}x{h}.h264').write_bytes(stream)

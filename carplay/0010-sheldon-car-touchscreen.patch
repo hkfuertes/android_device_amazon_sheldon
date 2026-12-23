@@ -1,0 +1,14 @@
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -2362,6 +2362,9 @@
+ 
+         // Update the configuration based on available input devices, lid switch,
+         // and platform configuration.
+-        config.touchscreen = Configuration.TOUCHSCREEN_NOTOUCH;
++        // Sheldon Car accepts scrcpy touches even before a car HID is attached.
++        config.touchscreen = isDefaultDisplay && mWmService.mIsTouchDevice
++                && "lineage_sheldon_car".equals(android.os.Build.PRODUCT)
++                ? Configuration.TOUCHSCREEN_FINGER : Configuration.TOUCHSCREEN_NOTOUCH;
+         config.keyboard = Configuration.KEYBOARD_NOKEYS;
+         config.navigation = Configuration.NAVIGATION_NONAV;

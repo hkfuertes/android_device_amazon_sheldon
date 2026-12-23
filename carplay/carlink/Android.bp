@@ -7,7 +7,16 @@ android_app_import {
     dex_preopt: { enabled: false },
     optional_uses_libs: ["androidx.window.extensions", "androidx.window.sidecar"],
     init_rc: ["carlink.rc"],
+    required: ["CarLinkDefaults"],
     licenses: ["sheldon_carlink_license"],
+}
+
+java_library {
+    name: "CarLinkDefaults",
+    srcs: ["CarLinkDefaults.java"],
+    platform_apis: true,
+    installable: true,
+    dex_preopt: { enabled: false },
 }
 
 license {

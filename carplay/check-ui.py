@@ -2,11 +2,17 @@
 """Offline checks for Car USB selection and the one-time UI migration."""
 from itertools import product
 from pathlib import Path
+from xml.etree import ElementTree
 import shlex
 import subprocess
 import tempfile
 
 here = Path(__file__).resolve().parent
+# WindowManager requires faketouch as well as touchscreen for the Car display.
+for xml, feature in [('car', 'touchscreen'), ('tablet_core_hardware', 'faketouch')]:
+    flags = ElementTree.parse(here.parent / 'permissions' / (xml + '.xml'))
+    assert flags.find(f'feature[@name="android.hardware.{feature}"]') is not None
+
 rc = (here / 'init.carplay.rc').read_text()
 assert 'persist.vendor.carplay.enable' not in rc
 for action in rc.split('\n\n'):

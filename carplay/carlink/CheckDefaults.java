@@ -16,7 +16,7 @@ class CheckDefaults {
                         case "edit": return p;
                         case "contains": return values.containsKey(a[0]);
                         case "getString": return values.getOrDefault(a[0], a[1]);
-                        case "putString": case "putBoolean": values.put((String) a[0], a[1]); return p;
+                        case "putInt": case "putString": case "putBoolean": values.put((String) a[0], a[1]); return p;
                         case "commit": return true;
                         default: throw new AssertionError(method);
                     }
@@ -24,6 +24,16 @@ class CheckDefaults {
     }
 
     public static void main(String[] args) {
+        var airplay = new HashMap<String, Object>();
+        String channel = "wifi_p2p_preferred_channel";
+        assert CarLinkDefaults.configureDirect(prefs(airplay));
+        assert airplay.equals(Map.of(channel, -5));
+        for (int saved : new int[]{0, -2, -5, 1, 6, 11, 36, 149}) {
+            airplay.put(channel, saved);
+            assert CarLinkDefaults.configureDirect(prefs(airplay));
+            assert airplay.equals(Map.of(channel, saved));
+        }
+
         var u = new HashMap<String, Object>();
         var g = new HashMap<String, Object>();
         assert CarLinkDefaults.configure(prefs(u), prefs(g), "A & B", "<test-only>");

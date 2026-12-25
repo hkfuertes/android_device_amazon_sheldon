@@ -10,7 +10,10 @@
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-    assert(argc == 2 && getuid() == 0);
+    assert(argc == 2);
+    // Run as audioserver alongside bridge.py --tone to exercise the real socket.
+    int bridge = getuid() == 1041;
+    assert(bridge || getuid() == 0);
     void *lib = dlopen(argv[1], RTLD_NOW);
     if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     hw_module_t *module = dlsym(lib, HAL_MODULE_INFO_SYM_AS_STR);
@@ -26,6 +29,22 @@ int main(int argc, char **argv) {
     int16_t pcm[480], silence[480] = {0}, tone[480];
     memset(tone, 42, sizeof(tone));
     assert(in->common.get_buffer_size(&in->common) == sizeof(pcm));
+    if (bridge) {
+        int good = 0;
+        for (int i = 0; i < 150 && good < 40; ++i) {
+            assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm));
+            int crossings = 0;
+            for (int j = 1; j < 480; ++j) crossings += pcm[j-1] < 0 && pcm[j] >= 0;
+            if (crossings == 8 || crossings == 9) ++good; // 440 Hz x 20 ms
+        }
+        assert(good == 40);
+        assert(!dev->set_mic_mute(dev, true));
+        assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
+        dev->close_input_stream(dev, in);
+        audio_hw_device_close(dev);
+        puts("CAR_MIC_BRIDGE_OK");
+        return 0;
+    }
     assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
     assert(!in->common.standby(&in->common));
     int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);

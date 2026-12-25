@@ -1,26 +1,7 @@
-// Official, unmodified CarLink v1.0.18. Keep the upstream signature for updates.
-// Source: https://github.com/F-e-n-y-x/CarLink/tree/v1.0.18
-android_app_import {
-    name: "CarLink",
-    apk: "CarLink.apk",
-    presigned: true,
-    dex_preopt: { enabled: false },
-    optional_uses_libs: ["androidx.window.extensions", "androidx.window.sidecar"],
-    init_rc: ["carlink.rc"],
-    required: ["CarLinkDefaults"],
-    licenses: ["sheldon_carlink_license"],
-}
-
 java_library {
     name: "CarLinkDefaults",
     srcs: ["CarLinkDefaults.java"],
     platform_apis: true,
     installable: true,
     dex_preopt: { enabled: false },
-}
-
-license {
-    name: "sheldon_carlink_license",
-    license_kinds: ["SPDX-license-identifier-AGPL-3.0"],
-    license_text: ["LICENSE"],
 }

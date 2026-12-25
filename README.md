@@ -24,7 +24,8 @@ The suffix can be visible on local networks. The first migration keeps a
 custom hotspot SSID and password. Wi-Fi Direct naming stays with Android
 and CarLink.
 
-CarLink 1.0.18 defaults to **Car hotspot**. On the first eligible owner boot,
+[CarLink 1.1.0](https://github.com/F-e-n-y-x/CarLink/tree/v1.1.0) defaults
+to **Car hotspot**. On the first eligible owner boot,
 `CarLinkDefaults` copies Android's saved hotspot name and password into
 CarLink's private preferences. The official APK stays signed by upstream.
 The stock Sheldon hotspot defaults to 5 GHz channel 36; custom SSIDs and
@@ -39,6 +40,8 @@ fixed channels are left alone. No password is embedded in the ROM.
   to 2.4 GHz. To allow both bands, select **Automatic** in Advanced
   settings → Connection → CarPlay → Wi-Fi Direct channel.
 - CarPlay calls default to **Sound → Call audio plays as → Media**.
+  For a [two-way desk test](#test-carlink-calls-in-two-terminals), use
+  scrcpy for playback and the separate Sheldon microphone script for input.
   Android Auto calls still use Bluetooth hands-free.
 - The migration preserves other explicit connection modes and existing
   credentials. After changing Android's hotspot, update CarLink's saved
@@ -49,8 +52,8 @@ During early CarPlay sessions the transmitter loops three pre-encoded H.264
 frames at 800×480, 1024×600, 1280×720 or 1920×1080. Other sizes wait for
 Android. After boot, scrcpy supplies both the display and playback audio.
 The Car-only input HAL exposes a built-in microphone. Reading it requests
-24 kHz mono duplex audio; standby restores 48 kHz stereo. No head unit means
-silence. This path still needs testing with a physical microphone.
+24 kHz mono duplex audio in car mode; standby restores 48 kHz stereo.
+In desk mode, the input is silent unless the microphone script is running.
 
 **Car userdebug is a lab image:** it includes Magisk and unauthenticated root
 ADB, potentially on TCP 5555. Keep it off untrusted networks. CarPlay takes
@@ -58,6 +61,59 @@ over the USB port by default. For PC setup, attach an HDMI dummy before
 powering on and connect via USB with `scrcpy`. The dummy selects USB ADB, not
 HDMI output. Remove it and power-cycle to return to CarPlay. Keep recovery
 access available.
+
+## Test CarLink calls in two terminals
+
+Stock scrcpy forwards Android playback to the computer. Its `--audio-source=mic`
+option captures **Android's** microphone, not the computer's. The separate
+[bridge script](carplay/mic/bridge.py) sends 24 kHz mono PCM16 over ADB to
+Sheldon Car's `sheldon.carplay.mic` socket. It does not launch scrcpy, work
+on stock Android, or take over the car microphone.
+
+**Setup:** Boot with the HDMI dummy. Wait for Android to finish starting.
+Use root adbd over USB or a trusted Wi-Fi connection. Install scrcpy, adb,
+Python 3 and FFmpeg on the computer. Replace `SERIAL` in both terminals with
+one device ID from `adb devices` (or its connected `IP:port`). Prefer USB if
+CarLink will start the hotspot: tethering can drop the Wi-Fi ADB connection.
+
+**Build once** if you don't already have `sheldon-mic.pyz`. From this repo's
+root, with the Android NDK LLVM toolchain and Python 3 on `PATH`, run:
+
+```sh
+./carplay/mic/build-bridge.sh
+```
+
+Only copy `sheldon-mic.pyz` to the test computer. It includes the temporary
+[ARMv7 helper](carplay/mic/bridge.c). No ROM rebuild is required.
+
+**Terminal 1 — display, controls and speakers.** Leave this running:
+
+```sh
+scrcpy -s SERIAL
+```
+
+**Terminal 2 — microphone.** From the directory containing the script:
+
+```sh
+python3 sheldon-mic.pyz -s SERIAL
+```
+
+For a first test, append `--tone` to the second command instead of opening
+an actual microphone. At low volume, run **CarLink → Diagnostics → Test call
+audio**. After five seconds you should hear the tone. Press Ctrl+C in
+terminal 2, run the command without `--tone` and repeat with your voice.
+Use headphones and set **Sound → Call audio plays as → Media** for playback.
+
+- **macOS:** Allow microphone access for the terminal. The default input is
+  used unless you specify an audio index such as `--device 0`.
+- **Linux:** Use the default PulseAudio source or pass `--device NAME`.
+- **Windows:** Use `py -3` instead of `python3` and add `--device "NAME"`.
+  List DirectShow microphones with `ffmpeg -list_devices true -f dshow -i dummy`.
+
+The script waits for Android to request input. **Any app allowed to record
+from that input can receive the computer microphone**, not just CarLink.
+Press Ctrl+C in terminal 2 to stop and remove the helper. Closing scrcpy
+alone does not stop the script.
 
 ## Build
 

@@ -14,7 +14,7 @@ import android.util.Log;
 
 import java.io.File;
 
-/** Owner-only first-run migration for the bundled, unmodified CarLink 1.0.18. */
+/** Owner-only first-run migration for the bundled, unmodified CarLink. */
 public final class CarLinkDefaults {
     private static final String PKG = "com.carlink.app";
 

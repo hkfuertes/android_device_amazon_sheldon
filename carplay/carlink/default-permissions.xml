@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <exceptions>
-    <!-- CarLink 1.0.18 SetupPermissions on Android 13. Fine location needs coarse too. -->
+    <!-- CarLink setup permissions on Android 13. Fine location needs coarse too. -->
     <exception package="com.carlink.app">
         <permission name="android.permission.BLUETOOTH_CONNECT" fixed="false"/>
         <permission name="android.permission.BLUETOOTH_SCAN" fixed="false"/>

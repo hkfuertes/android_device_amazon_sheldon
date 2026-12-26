@@ -1,0 +1,362 @@
+diff --git a/Kbuild b/Kbuild
+index 5ab3dd6..3a76281 100644
+--- a/Kbuild
++++ b/Kbuild
+@@ -1,11 +1,12 @@
+ # SPDX-License-Identifier: MIT OR GPL-2.0
+ # Reuse the 1.13 generated config and native source-selection fragments.
+-TOP := $(abspath $(src))
+-OUT := $(src)/../profile
++TOP := $(srctree)/$(src)
++OUT := $(TOP)/profile
+ include $(OUT)/config_kernel.mk
+ bridge_base := $(TOP)/generated/rogue
+ ccflags-y += -D__linux__ -include $(OUT)/config_kernel.h \
+- -include $(TOP)/include/sheldon_compat.h \
++ -I$(srctree)/drivers/misc/mediatek/freqhopping/mt8695 \
++ -include $(TOP)/include/mt8695_compat.h \
+  -include $(TOP)/kernel/drivers/staging/imgtec/kernel_config_compatibility.h
+ include $(TOP)/services/server/env/linux/Kbuild.mk
+ # Omit nonexistent optional DDK include dirs, not kernel ABI errors.
+@@ -13,4 +14,5 @@ ccflags-y := $(foreach f,$(ccflags-y),$(if $(filter -I%,$(f)),$(if $(wildcard $(
+ ccflags-y += -Wno-error=missing-include-dirs -Wno-error=unused-but-set-variable \
+  -Wno-error=suggest-attribute=format -Wno-error=attribute-warning \
+  -Wno-error=unused-const-variable -Wno-error=enum-conversion
+-obj-m += pvrsrvkm.o
++ccflags-y += -Werror=incompatible-pointer-types -Werror=return-mismatch
++obj-y += pvrsrvkm.o
+diff --git a/include/mt8695_compat.h b/include/mt8695_compat.h
+new file mode 100644
+index 0000000..d613fed
+--- /dev/null
++++ b/include/mt8695_compat.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#define mmap_read_lock(mm) down_read(&(mm)->mmap_sem)
++#define mmap_read_unlock(mm) up_read(&(mm)->mmap_sem)
++#define mmap_write_lock(mm) down_write(&(mm)->mmap_sem)
++#define mmap_write_unlock(mm) up_write(&(mm)->mmap_sem)
+diff --git a/profile/config_kernel.h b/profile/config_kernel.h
+index c8c0c83..11b7de9 100644
+--- a/profile/config_kernel.h
++++ b/profile/config_kernel.h
+@@ -118,6 +118,7 @@
+ #define PVR_LINUX_PHYSMEM_MAX_ALLOC_ORDER_NUM 2
+ #define PVR_LINUX_KMALLOC_ALLOCATION_THRESHOLD 16384
+ #define SUPPORT_NATIVE_FENCE_SYNC
++#define SUPPORT_LINUX_DVFS
+ #define PVRSRV_STALLED_CCB_ACTION
+ #define UPDATE_FENCE_CHECKPOINT_COUNT 1
+ #define PVR_DRM_NAME "pvr"
+diff --git a/profile/config_kernel.mk b/profile/config_kernel.mk
+index d9217ec..7a0f4dc 100644
+--- a/profile/config_kernel.mk
++++ b/profile/config_kernel.mk
+@@ -10,7 +10,7 @@ override PVR_ARCH := rogue
+ override METAG_VERSION_NEEDED := 2.8.1.0.3
+ override MIPS_VERSION_NEEDED := 2014.07-1
+ override KERNELDIR := $(srctree)
+-override KERNEL_ID := 7.2.0
++override KERNEL_ID := 4.4.302
+ override PVRSRV_MODULE_BASEDIR := /lib/modules/7.2.0/extra/
+ override KERNEL_COMPONENTS := srvkm
+ override KERNEL_CROSS_COMPILE := $(CROSS_COMPILE)
+@@ -41,4 +41,5 @@ override PVR_HANDLE_BACKEND := idr
+ override SUPPORT_DMABUF_BRIDGE := 1
+ override SUPPORT_USC_BREAKPOINT := 1
+ override SUPPORT_NATIVE_FENCE_SYNC := 1
+-override SUPPORT_DMA_FENCE := 1
++override SUPPORT_DMA_FENCE := 0
++override SUPPORT_LINUX_DVFS := 1
+diff --git a/services/server/env/linux/physmem_osmem_linux.c b/services/server/env/linux/physmem_osmem_linux.c
+index 93f6252..4142d3c 100644
+--- a/services/server/env/linux/physmem_osmem_linux.c
++++ b/services/server/env/linux/physmem_osmem_linux.c
+@@ -951,7 +951,7 @@ _ZeroPageArray(IMG_UINT32 uiNumToClean,
+ #if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+ 		pvAddr = vmap(ppsCleanArray, uiToClean, VM_WRITE, pgprot);
+ #else
+-		pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1);
++		pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1, pgprot);
+ #endif
+ 		if (!pvAddr)
+ 		{
+@@ -1501,7 +1501,7 @@ _ApplyCacheMaintenance(PVRSRV_DEVICE_NODE *psDevNode,
+ 			IMG_CPU_PHYADDR sUnused =
+ 				{ IMG_CAST_TO_CPUPHYADDR_UINT(0xCAFEF00DDEADBEEFULL) };
+ 
+-			pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1);
++			pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1, PAGE_KERNEL);
+ 			if (!pvAddr)
+ 			{
+ 				PVR_DPF((PVR_DBG_ERROR,
+diff --git a/services/server/env/linux/pvr_dvfs_device.c b/services/server/env/linux/pvr_dvfs_device.c
+index d40a7cf..0cbe944 100644
+--- a/services/server/env/linux/pvr_dvfs_device.c
++++ b/services/server/env/linux/pvr_dvfs_device.c
+@@ -61,6 +61,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ #include "syscommon.h"
+ 
+ #include "pvr_dvfs_device.h"
++#include "mtk_gpu_misc.h"
+ 
+ #include "kernel_compatibility.h"
+ 
+@@ -549,6 +550,7 @@ PVRSRV_ERROR InitDVFS(PPVRSRV_DEVICE_NODE psDeviceNode)
+ 	}
+ #endif
+ 
++	mtk_gpu_thermal_setup();
+ 	PVR_TRACE(("PVR DVFS activated: %lu-%lu Hz, Period: %ums",
+ 			   min_freq,
+ 			   max_freq,
+diff --git a/services/system/rogue/common/env/linux/dma_support.c b/services/system/rogue/common/env/linux/dma_support.c
+index c3f5401..4df2b1b 100644
+--- a/services/system/rogue/common/env/linux/dma_support.c
++++ b/services/system/rogue/common/env/linux/dma_support.c
+@@ -67,7 +67,9 @@ SysDmaAcquireKernelAddress(struct page *psPage, IMG_UINT64 ui64Size, void *pvOSD
+ 	PVRSRV_DEVICE_NODE *psDevNode = OSAllocZMemNoStats(sizeof(*psDevNode));
+ 	PVRSRV_DEVICE_CONFIG *psDevConfig = OSAllocZMemNoStats(sizeof(*psDevConfig));
+ 	struct page **pagearray = OSAllocZMemNoStats(ui32PgCount * sizeof(struct page *));
+-#if !defined(CONFIG_ARM64)
++#if defined(CONFIG_ARM64) && defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
++	pgprot_t prot = pgprot_writecombine(PAGE_KERNEL);
++#elif !defined(CONFIG_ARM64)
+ 	pgprot_t prot = pgprot_noncached(PAGE_KERNEL);
+ #endif
+ 
+diff --git a/services/system/rogue/rgx_mt8695/Kbuild.mk b/services/system/rogue/rgx_mt8695/Kbuild.mk
+index ee5eff6..8a64694 100644
+--- a/services/system/rogue/rgx_mt8695/Kbuild.mk
++++ b/services/system/rogue/rgx_mt8695/Kbuild.mk
+@@ -1,6 +1,9 @@
+ # SPDX-License-Identifier: MIT OR GPL-2.0
+ pvrsrvkm-y += services/system/rogue/rgx_mt8695/sysconfig.o \
+- services/system/rogue/rgx_mt8695/sheldon_mfg.o \
++ services/system/rogue/rgx_mt8695/mtk_mfg.o \
++ services/system/rogue/rgx_mt8695/mtk_mfg_counter.o \
++ services/system/rogue/rgx_mt8695/mtk_gpu_misc.o \
++ services/system/rogue/rgx_mt8695/mtk_gpu_thermal.o \
+  services/system/rogue/common/env/linux/dma_support.o \
+  services/system/rogue/common/env/linux/interrupt_support.o \
+  services/server/common/vmm_pvz_client.o \
+diff --git a/services/system/rogue/rgx_mt8695/mtk_gpu_misc.c b/services/system/rogue/rgx_mt8695/mtk_gpu_misc.c
+index 17a7ae8..5db5a99 100644
+--- a/services/system/rogue/rgx_mt8695/mtk_gpu_misc.c
++++ b/services/system/rogue/rgx_mt8695/mtk_gpu_misc.c
+@@ -385,19 +385,18 @@ u32 mtk_gpu_misc_get_util(u64 *high, u64 *low, u64 *blk, u64 *total)
+ 			RGXFWIF_GPU_UTIL_STATS util_stats = {0};
+ 
+ 			pvr_info->pfnGetGpuUtilStats(pvr_info->psDeviceNode, util_user, &util_stats);
+-			if (util_stats.bValid) {
++			if (util_stats.bValid && util_stats.ui64GpuStatCumulative) {
+ 				u64 loading;
+ 
+ 				loading =
+-					div_u64((util_stats.ui64GpuStatActiveHigh +
+-						util_stats.ui64GpuStatActiveLow) * 100UL,
++					div_u64(util_stats.ui64GpuStatActive * 100UL,
+ 					util_stats.ui64GpuStatCumulative);
+ 
+ 				if (high)
+-					*high =	util_stats.ui64GpuStatActiveHigh;
++					*high =	util_stats.ui64GpuStatActive;
+ 
+ 				if (low)
+-					*low = util_stats.ui64GpuStatActiveLow;
++					*low = 0;
+ 
+ 				if (blk)
+ 					*blk = util_stats.ui64GpuStatBlocked;
+diff --git a/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.c b/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.c
+index d273e1f..2f929b4 100644
+--- a/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.c
++++ b/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.c
+@@ -93,10 +93,10 @@ static void pvr_set_scale_max(unsigned int idx)
+ {
+ 	if (!g_pvr_gpufreq.power_table) {
+ 		pr_err("%s: gpu power table not ready\n", __func__);
+-		return -EINVAL;
++		return;
+ 	}
+ 
+-	if (idx > g_pvr_gpufreq.max_state || idx < 0) {
++	if (idx > g_pvr_gpufreq.max_state) {
+ 		pr_err("%s: scale clock idx is out of range\n", __func__);
+         return;
+ 	}
+@@ -106,7 +106,7 @@ static void pvr_set_scale_max(unsigned int idx)
+     mt_gpufreq_set_thermal_limit_freq(g_pvr_gpufreq.scale_max_freq);
+ }
+ 
+-static int pvr_get_scale_max(void)
++static unsigned int pvr_get_scale_max(void)
+ {
+     return g_pvr_gpufreq.scale_max;
+ }
+diff --git a/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.h b/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.h
+index c474dae..0373c13 100644
+--- a/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.h
++++ b/services/system/rogue/rgx_mt8695/mtk_gpu_thermal.h
+@@ -1,9 +1,8 @@
+-#ifndef _MTK_GPU_TEHRMAL_H_
++#ifndef _MTK_GPU_THERMAL_H_
+ #define _MTK_GPU_THERMAL_H_
+ 
+ 
+-static int pvr_set_freq_level(int freq);
+-static unsigned int pvr_set_max_level(void);
++
+ //static int get_gpu_max_clk_level(void);
+ static void pvr_set_scale_max(unsigned int idx);
+ int mtk_gpufreq_register(struct mtk_gpu_power_info *freqs, int num);
+diff --git a/services/system/rogue/rgx_mt8695/mtk_mfg_counter.c b/services/system/rogue/rgx_mt8695/mtk_mfg_counter.c
+index 60fe34f..a2489dd 100644
+--- a/services/system/rogue/rgx_mt8695/mtk_mfg_counter.c
++++ b/services/system/rogue/rgx_mt8695/mtk_mfg_counter.c
+@@ -82,9 +82,10 @@ static int power_state;
+ /*
+  * Read func will be in trace_lock.
+  */
++struct mfg_counter;
+ typedef void (*mfg_counter_update_pfn)(struct mfg_counter *counter);
+ 
+-static struct mfg_counter {
++struct mfg_counter {
+ 	const char *name;
+ 	u32 indirect_inst;	/*0, 1, 2 ... */
+ 	u32 indirect_offset;
+@@ -107,7 +108,7 @@ static void rgx_base_update32(struct mfg_counter *counter)
+ 
+ 		val = MFG_RGX_READ32(counter->offset);
+ 		if (val < counter->prev_value) {
+-			pr_err(">> overflowed...!!! offset %d, val: %llx, prev %llx\n", val, counter->prev_value);
++			pr_err(">> overflowed...!!! offset %u, val: %llx, prev %llx\n", counter->offset, val, counter->prev_value);
+ 			val += 0xFFFFFFFFULL;
+ 		}
+ 		counter->prev_value = counter->value;
+diff --git a/services/system/rogue/rgx_mt8695/sysconfig.c b/services/system/rogue/rgx_mt8695/sysconfig.c
+index df107b7..296526f 100644
+--- a/services/system/rogue/rgx_mt8695/sysconfig.c
++++ b/services/system/rogue/rgx_mt8695/sysconfig.c
+@@ -12,6 +12,7 @@
+ #include "ion_support.h"
+ #endif
+ #include "mtk_mfg.h"
++#include "mtk_gpu_misc.h"
+ 
+ #if defined(CONFIG_OF)
+ #include <linux/of.h>
+@@ -94,8 +95,8 @@ static PVRSRV_ERROR MTKSysPrePowerState(IMG_HANDLE hSysData, PVRSRV_DEV_POWER_ST
+ {
+ 	if ((eNewPowerState == PVRSRV_DEV_POWER_STATE_OFF) &&
+ 	    (eCurrentPowerState == PVRSRV_DEV_POWER_STATE_ON)) {
+-		if (mtk_mfg_disable_gpu())
+-			return PVRSRV_ERROR_INIT_FAILURE;
++		mtk_mfg_disable_gpu();
++		mtk_gpu_misc_met_nfy_power_state(0);
+ 	}
+ 	return PVRSRV_OK;
+ }
+@@ -106,23 +107,21 @@ static PVRSRV_ERROR MTKSysPostPowerState(IMG_HANDLE hSysData, PVRSRV_DEV_POWER_S
+ {
+ 	if ((eCurrentPowerState == PVRSRV_DEV_POWER_STATE_OFF) &&
+ 	    (eNewPowerState == PVRSRV_DEV_POWER_STATE_ON)) {
+-		if (mtk_mfg_enable_gpu())
+-			return PVRSRV_ERROR_INIT_FAILURE;
++		mtk_mfg_enable_gpu();
++		mtk_gpu_misc_met_nfy_power_state(1);
+ 	}
+ 	return PVRSRV_OK;
+ }
+ 
+ #if defined(SUPPORT_LINUX_DVFS)
+-static void MTKSetFreq(IMG_HANDLE hSysData, IMG_UINT32 ui32Freq)
++static void MTKSetFreq(IMG_UINT32 ui32Freq)
+ {
+-	PVR_UNREFERENCED_PARAMETER(hSysData);
+ 
+ 	mtk_mfg_set_freq(ui32Freq, true);
+ }
+ 
+-static void MTKSetVolt(IMG_HANDLE hSysData, IMG_UINT32 ui32Volt)
++static void MTKSetVolt(IMG_UINT32 ui32Volt)
+ {
+-	PVR_UNREFERENCED_PARAMETER(hSysData);
+ 
+ 	mtk_mfg_set_volt(ui32Volt);
+ }
+@@ -135,9 +134,8 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
+ 
+ 	if (gsDevices[0].pvOSDevice)
+ 		return PVRSRV_ERROR_INVALID_DEVICE;
+-	/* Sheldon: no MFG device-tree node, map and check the hardware directly. */
+-	if (mtk_mfg_init())
+-		return PVRSRV_ERROR_INIT_FAILURE;
++	if (!mtk_mfg_is_ready())
++		return PVRSRV_ERROR_PROBE_DEFER;
+ 
+ 	gsPhysHeapFuncs.pfnCpuPAddrToDevPAddr = UMAPhysHeapCpuPAddrToDevPAddr;
+ 	gsPhysHeapFuncs.pfnDevPAddrToCpuPAddr = UMAPhysHeapDevPAddrToCpuPAddr;
+@@ -156,14 +154,14 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
+ 	gsDevices[0].ui32PhysHeapCount = sizeof(gsPhysHeapConfig) / sizeof(PHYS_HEAP_CONFIG);
+ 
+ 	/* Setup RGX specific timing data */
+-	gsRGXTimingInfo.ui32CoreClockSpeed = mtk_mfg_get_freq();
++	gsRGXTimingInfo.ui32CoreClockSpeed = asOPPTable[0].ui32Freq;
+ 
+ #if MTK_PM_SUPPORT
+ 	/* Diagnostic always-on policy: old APM power-down acknowledgement fails.
+ 	 * Reboot after bounded tests; this is not power-management validation.
+ 	 */
+ 	gsRGXTimingInfo.bEnableActivePM           = false;
+-	gsRGXTimingInfo.ui32ActivePMLatencyms     = SYS_RGX_ACTIVE_POWER_LATENCY_MS,
++	gsRGXTimingInfo.ui32ActivePMLatencyms     = SYS_RGX_ACTIVE_POWER_LATENCY_MS;
+ #else
+ 	gsRGXTimingInfo.bEnableActivePM           = false;
+ #endif
+@@ -183,14 +181,19 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
+ 	gsDevices[0].pszVersion = NULL;
+ 
+ 	/* Device setup information */
+-	/* Sheldon: the GPU has no device-tree node; use the vendor addresses. */
+-	gsDevices[0].sRegsCpuPBase.uiAddr   = SYS_MTK_RGX_REGS_SYS_PHYS_BASE;
+-	gsDevices[0].ui32RegsSize           = SYS_MTK_RGX_REGS_SIZE;
+-	gsDevices[0].ui32IRQ                = sheldon_gpu_irq();
+-	if (!gsDevices[0].ui32IRQ) {
+-		PVR_DPF((PVR_DBG_ERROR, "GPU interrupt mapping failed"));
+-		mtk_mfg_deinit();
+-		return PVRSRV_ERROR_INIT_FAILURE;
++	{
++		struct resource *regs;
++		int irq;
++		gpsPVRLDMDev = to_platform_device((struct device *)pvOSDevice);
++		regs = platform_get_resource(gpsPVRLDMDev, IORESOURCE_MEM, 0);
++		irq = platform_get_irq(gpsPVRLDMDev, 0);
++		if (!regs || irq <= 0) {
++			gsDevices[0].pvOSDevice = NULL;
++			return PVRSRV_ERROR_INIT_FAILURE;
++		}
++		gsDevices[0].sRegsCpuPBase.uiAddr = regs->start;
++		gsDevices[0].ui32RegsSize = resource_size(regs);
++		gsDevices[0].ui32IRQ = irq;
+ 	}
+ 
+ 	/*  power management on  HW system */
+@@ -237,6 +240,7 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
+ 	gsDevices[0].pvOSDevice = pvOSDevice;
+ 
+ 	*ppsDevConfig = &gsDevices[0];
++	mtk_gpu_misc_init(&gsDevices[0]);
+ 
+ 	return err;
+ }
+@@ -247,7 +251,7 @@ void SysDevDeInit(PVRSRV_DEVICE_CONFIG *psDevConfig)
+ 	IonDeinit();
+ #endif
+ 	psDevConfig->pvOSDevice = NULL;
+-	mtk_mfg_deinit();
++	gpsPVRLDMDev = NULL;
+ }
+ 
+ PVRSRV_ERROR SysInstallDeviceLISR(IMG_HANDLE hSysData,

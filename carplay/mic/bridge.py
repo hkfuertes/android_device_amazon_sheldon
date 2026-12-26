@@ -70,11 +70,12 @@ def main():
     shell = adb + ['shell', '-T']
     check = ('[ "$(id -u)" = 0 ] && [ "$(getprop ro.product.system.name)" = lineage_sheldon_car ] && '
              '[ "$(getprop sys.boot_completed)" = 1 ] && [ "$(getprop vendor.carplay.active)" = 0 ] && '
-             '[ -f /vendor/lib/hw/audio.carplay.default.so ] && echo READY')
-    if sp.run(shell + [check], stdout=sp.PIPE, timeout=10).stdout.strip() != b'READY':
+             '[ -f /vendor/lib/hw/audio.carplay.default.so ] && getprop ro.product.cpu.abi')
+    abi = sp.run(shell + [check], stdout=sp.PIPE, timeout=10).stdout.strip()
+    if abi not in (b'arm64-v8a', b'armeabi-v7a'):
         sys.exit('Requires Sheldon Car, HDMI dummy, completed boot and root adbd. No settings changed.')
     with zipfile.ZipFile(sys.argv[0]) as bundle:
-        binary = bundle.read('bridge')
+        binary = bundle.read(abi.decode('ascii'))
     folder = sp.check_output(shell + ['mktemp -d /data/local/sheldon-mic.XXXXXX'], timeout=10).decode().strip()
     if not re.fullmatch(r'/data/local/sheldon-mic\.[a-zA-Z0-9]{6}', folder):
         sys.exit('Unexpected temporary directory')

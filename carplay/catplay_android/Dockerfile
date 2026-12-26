@@ -1,4 +1,4 @@
-# Android 13 / armeabi-v7a. Keep the NDK outside the source tree.
+# Android 13 / arm64-v8a. Keep the NDK outside the source tree.
 FROM debian:bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential git wget ca-certificates unzip pkg-config perl \
@@ -8,9 +8,9 @@ RUN wget -qO /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r
     unzip -q /tmp/ndk.zip -d /opt && mv /opt/android-ndk-r28c /opt/ndk && rm /tmp/ndk.zip
 ENV ANDROID_NDK_HOME=/opt/ndk PATH=/root/.cargo/bin:/opt/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
 RUN wget -qO /tmp/rustup.sh https://sh.rustup.rs && \
-    sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.99.1 --target armv7-linux-androideabi
+    sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.99.1 --target aarch64-linux-android
 ENV CARGO_HOME=/cargo \
-    CC_armv7_linux_androideabi=armv7a-linux-androideabi33-clang \
-    CXX_armv7_linux_androideabi=armv7a-linux-androideabi33-clang++ \
-    AR_armv7_linux_androideabi=llvm-ar \
-    CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=armv7a-linux-androideabi33-clang
+    CC_aarch64_linux_android=aarch64-linux-android33-clang \
+    CXX_aarch64_linux_android=aarch64-linux-android33-clang++ \
+    AR_aarch64_linux_android=llvm-ar \
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=aarch64-linux-android33-clang

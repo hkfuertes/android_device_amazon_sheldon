@@ -1,0 +1,30 @@
+--- a/hardware/interfaces/memtrack/1.0/default/Android.bp
++++ b/hardware/interfaces/memtrack/1.0/default/Android.bp
+@@ -44,6 +44,7 @@
+     defaults: ["hidl_defaults"],
+     proprietary: true,
+     name: "android.hardware.memtrack@1.0-service",
++    compile_multilib: "32",
+     init_rc: ["android.hardware.memtrack@1.0-service.rc"],
+     srcs: ["service.cpp"],
+ 
+--- a/hardware/interfaces/gatekeeper/1.0/default/Android.bp
++++ b/hardware/interfaces/gatekeeper/1.0/default/Android.bp
+@@ -27,6 +27,7 @@
+ 
+ cc_binary {
+     name: "android.hardware.gatekeeper@1.0-service",
++    compile_multilib: "32",
+     defaults: ["hidl_defaults"],
+     relative_install_path: "hw",
+     vendor: true,
+--- a/hardware/interfaces/keymaster/3.0/default/Android.mk
++++ b/hardware/interfaces/keymaster/3.0/default/Android.mk
+@@ -28,6 +28,7 @@
+ LOCAL_MODULE_RELATIVE_PATH := hw
+ LOCAL_PROPRIETARY_MODULE := true
+ LOCAL_MODULE := android.hardware.keymaster@3.0-service
++LOCAL_MULTILIB := 32
+ LOCAL_LICENSE_KINDS := SPDX-license-identifier-Apache-2.0
+ LOCAL_LICENSE_CONDITIONS := notice
+ LOCAL_NOTICE_FILE := $(LOCAL_PATH)/../../../NOTICE

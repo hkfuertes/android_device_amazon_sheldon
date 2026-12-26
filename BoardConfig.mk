@@ -115,10 +115,8 @@ TARGET_OTA_ASSERT_DEVICE := sheldon,sheldonp
 ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
 # Headless 720p bootstrap mode, resized after CarPlay negotiation.
 TARGET_SCREEN_DENSITY := 240
-TARGET_KERNEL_EXT_MODULE_ROOT := device/amazon/sheldon/carplay
-TARGET_KERNEL_EXT_MODULES := g_iphone:kbuild hid_multitouch:kbuild
+include $(DEVICE_PATH)/arm64/BoardConfig.mk
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/carplay/headless/sepolicy
-BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/carplay/magisk/boot.mk
 BOARD_COPY_BOOT_IMAGE_TO_TARGET_FILES := true
 else
 TARGET_SCREEN_DENSITY := 320

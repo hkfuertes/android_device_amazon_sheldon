@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds carplay/prebuilt/catplay_android (ARMv7, Android 13 / Bionic):
+# Builds carplay/prebuilt/catplay_android (AArch64, Android 13 / Bionic):
 #   docker build -t catplay-bionic carplay/catplay_android
 #   docker run --rm -v /mnt/DATA:/mnt/DATA -v /mnt/DATA/los-build/cargo:/cargo catplay-bionic "$PWD/carplay/build-daemon.sh"
 # catplay is pinned to the same commit the g_iphone kernel modules were imported from.
@@ -7,7 +7,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CATPLAY_REV=bc6edae49554f2d0160b18ed18fc7b7376353115
 SRC=${CATPLAY_SRC:-/mnt/DATA/los-build/catplay-bionic-src}
-TARGET=armv7-linux-androideabi
+TARGET=aarch64-linux-android
 
 [ -d "$SRC/.git" ] || git clone -q https://github.com/catplay-labs/catplay "$SRC"
 git -C "$SRC" cat-file -e "$CATPLAY_REV" 2>/dev/null || git -C "$SRC" fetch -q origin "$CATPLAY_REV"
@@ -32,6 +32,6 @@ cd "$SRC"
 cargo build --release --target $TARGET -p catplay_android
 mkdir -p "$HERE/prebuilt"
 bin=target/$TARGET/release/catplay_android
-llvm-readelf -l "$bin" | grep -F "Requesting program interpreter: /system/bin/linker]"
+llvm-readelf -l "$bin" | grep -F "Requesting program interpreter: /system/bin/linker64]"
 llvm-readelf -d "$bin" | grep NEEDED
 llvm-strip -o "$HERE/prebuilt/catplay_android" "$bin"

@@ -1,0 +1,10 @@
+--- a/libamazonlog/metrics_logd_writer.c
++++ b/libamazonlog/metrics_logd_writer.c
+@@ -76,6 +76,6 @@
+           "thread_id=%u, user_id=%u",
+           __func__, log_level, tag ? tag : "N/A", program ? program : "N/A",
+           source ? source : "N/A", key ? key : "N/A", cv, unit ? unit : "N/A",
+-          metadata ? metadata : "N/A", event_timestamp, process_id, log_flag ? *log_flag : 0,
++          metadata ? metadata : "N/A", (unsigned long long)event_timestamp, process_id, log_flag ? *log_flag : 0,
+           ext_data ? ext_data->ext_size[0] : 0, type, is_counter, thread_id, user_id);
+ }

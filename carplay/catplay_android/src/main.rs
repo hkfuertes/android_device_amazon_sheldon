@@ -577,7 +577,7 @@ impl Android {
         as_shell(&mut cmd);
         cmd.env("SHELDON_SIZE", size).env_remove("SHELDON_GPU");
         if encoder == "gpu" {
-            let lib = std::env::var("CATPLAY_CAPTURE_LIB").unwrap_or("/system/lib/libcarplay_gpu.so".into());
+            let lib = std::env::var("CATPLAY_CAPTURE_LIB").unwrap_or("/system/lib64/libcarplay_gpu.so".into());
             cmd.env("SHELDON_GPU", lib).stdin(Stdio::piped()).arg("video_encoder=OMX.MTK.VIDEO.ENCODER.AVC");
         } else if !encoder.is_empty() {
             cmd.arg(format!("video_encoder={encoder}"));

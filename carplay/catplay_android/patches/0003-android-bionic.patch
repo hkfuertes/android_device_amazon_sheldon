@@ -144,7 +144,8 @@
 @@ -34,7 +34,7 @@
  
          // ARMv8-A (+SVE) and ARMv4/v7
-         ("aarch64", "linux") => "asm/chacha-armv8-linux.S",
+-        ("aarch64", "linux") => "asm/chacha-armv8-linux.S",
++        ("aarch64", "linux" | "android") => "asm/chacha-armv8-linux.S",
 -        ("arm", "linux") => "asm/chacha-armv4-linux.S",
 +        ("arm", "linux" | "android") => "asm/chacha-armv4-linux.S",
  

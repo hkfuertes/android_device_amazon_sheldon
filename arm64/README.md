@@ -16,7 +16,7 @@ patch=$(realpath "$device/arm64/amazonlog.patch")
 git -C hardware/amazon apply --reverse --check "$patch" 2>/dev/null || git -C hardware/amazon apply "$patch"
 # TWRP is ARM32. The gatekeeper, keymaster and memtrack services also
 # load ARM32-only HALs in-process. Apply these only to the dedicated tree.
-for patch in "$device/arm64/"{twrp-updater,hal-services}.patch; do
+for patch in "$device/arm64/"{twrp-updater,hal-services,media64}.patch; do
     git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || exit 1
 done
 "$device/carplay/prepare.sh"
@@ -25,7 +25,7 @@ lunch lineage_sheldon_car-userdebug
 mka bacon -j8
 ```
 
-The `rogue` build uses TI 1.13@5776728, the pinned Sheldon Linux profile and Amazon's 4.4 MFG power, frequency and thermal code. It does not use mainline's direct register initialization. GPU active power management remains disabled for initial diagnostics. The 32-bit donor GPU client has a separate `libdprogue_mtk.so` dependency because MediaTek OMX needs the original `libdpframework.so` ABI. The matched firmware, shaders, EGL, GLES and gralloc are staged under ignored `arm64/prebuilt/`. CarLink 1.1.0 uses the original signed ARMv7 APK and nine matching JNI libraries under `lib/arm`. Android runs it via the secondary zygote. This is a lab image; the existing Car userdebug ADB settings are not suitable for an untrusted network.
+The `rogue` build uses TI 1.13@5776728, the pinned Sheldon Linux profile and Amazon's 4.4 MFG power, frequency and thermal code. It does not use mainline's direct register initialization. GPU active power management remains disabled for initial diagnostics. The 32-bit donor GPU client has a separate `libdprogue_mtk.so` dependency because MediaTek OMX needs the original `libdpframework.so` ABI. The matched firmware, shaders, EGL, GLES and gralloc are staged under ignored `arm64/prebuilt/`. CarLink 1.1.0 uses the original signed ARM64 APK with twelve matching JNI libraries under `lib/arm64`. CatPlay targets `aarch64-linux-android` API 33 and starts the primary 64-bit `app_process` with `/system/lib64/libcarplay_gpu.so`. Android media, DRM framework and CAS services run in 64-bit processes. The vendor OMX and audio services and the legacy DRM HAL remain 32-bit to load their proprietary plugins. This is a lab image; the existing Car userdebug ADB settings are not suitable for an untrusted network.
 
 `arm64/boot.mk` saves a non-Magisk `boot.img.stock` and applies Magisk 31.1 for `arm64-v8a` to the boot ramdisk only. Each image gets its own appended DTB initrd range based on the actual compressed ramdisk length. Do not reuse the stock DTB unchanged for the larger Magisk ramdisk. The recovery image does not get Magisk. An ARM64 boot image alone is not a multilib upgrade. Verify the complete block OTA, including both zygotes and the ARM64 modules, before any hardware test.
 

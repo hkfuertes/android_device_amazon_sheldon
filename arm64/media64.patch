@@ -1,0 +1,33 @@
+--- a/frameworks/av/media/mediaserver/Android.bp
++++ b/frameworks/av/media/mediaserver/Android.bp
+@@ -53,7 +53,7 @@
+     // TO ENABLE 64-BIT MEDIASERVER ON MIXED 32/64-BIT DEVICES, COMMENT
+     // OUT THE FOLLOWING LINE:
+     // ****************************************************************
+-    compile_multilib: "prefer32",
++    compile_multilib: "64",
+ 
+     init_rc: ["mediaserver.rc"],
+ 
+--- a/frameworks/av/drm/drmserver/Android.bp
++++ b/frameworks/av/drm/drmserver/Android.bp
+@@ -59,7 +59,7 @@
+         "-Werror",
+     ],
+ 
+-    compile_multilib: "prefer32",
++    compile_multilib: "64",
+ 
+     init_rc: ["drmserver.rc"],
+ }
+--- a/hardware/interfaces/cas/1.2/default/Android.bp
++++ b/hardware/interfaces/cas/1.2/default/Android.bp
+@@ -21,7 +21,7 @@
+       "TypeConvert.cpp",
+     ],
+ 
+-    compile_multilib: "prefer32",
++    compile_multilib: "64",
+ 
+     shared_libs: [
+       "android.hardware.cas@1.0",

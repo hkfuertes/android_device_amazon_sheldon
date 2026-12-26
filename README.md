@@ -1,5 +1,7 @@
 # LineageOS 20 for Amazon Fire TV Stick (Sheldon)
 
+**Experimental ARM64 Car branch:** follow the [multilib build steps](arm64/README.md) before building Car. The stock ARM32 TV target does not need the ARM64 patches.
+
 | Product | UI | USB |
 | --- | --- | --- |
 | `lineage_sheldon` | Android TV, stock HDMI composer | Android USB |
@@ -84,7 +86,7 @@ root, with the Android NDK LLVM toolchain and Python 3 on `PATH`, run:
 ```
 
 Only copy `sheldon-mic.pyz` to the test computer. It includes the temporary
-[ARMv7 helper](carplay/mic/bridge.c). No ROM rebuild is required.
+[microphone helper](carplay/mic/bridge.c) for ARM64 and ARMv7 and selects the device’s primary ABI. No ROM rebuild is required.
 
 **Terminal 1 — display, controls and speakers.** Leave this running:
 

@@ -24,7 +24,7 @@ apply packages/modules/Wifi 0009-sheldon-softap-channels
 apply frameworks/base 0010-sheldon-car-touchscreen
 
 # PackageManager does not extract JNI from a bundled system APK.
-unzip -joq "$here/carlink/CarLink.apk" 'lib/armeabi-v7a/*.so' -d "$here/carlink/jni"
+unzip -joq "$here/carlink/CarLink.apk" 'lib/arm64-v8a/*.so' -d "$here/carlink/jni/arm64"
 
 jar=$here/prebuilt/scrcpy-sheldon.jar
 if [[ ! -s $jar || $here/capture/0001-scrcpy-sheldon-gpu.patch -nt $jar ]]; then

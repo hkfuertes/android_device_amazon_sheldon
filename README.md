@@ -64,6 +64,26 @@ powering on and connect via USB with `scrcpy`. The dummy selects USB ADB, not
 HDMI output. Remove it and power-cycle to return to CarPlay. Keep recovery
 access available.
 
+## Car display scaling
+
+Each connection uses the first advertised display's pixel dimensions and frame
+rate (up to 60 FPS). Android scales a 48 dp touch target toward 12 mm, leaving
+about 384 dp or more on the short side on typical panels. The LG's 800×480 px,
+176×99 mm profile gives 200 dpi (640×384 dp). Missing or implausible physical
+sizes fall back to the previous resolution-based scale. Neither the HID
+coordinates nor CarLink's separate iPhone interface size are changed.
+
+To tune one screen, take its display UUID from the `auto_dpi` log line, strip
+hyphens and lowercase it. For example, on the next connection:
+
+```sh
+adb shell setprop persist.vendor.carplay.dpi.3785f012ac40493dab52f2417e822693 180
+```
+
+A screen override wins over `persist.vendor.carplay.density` (all screens).
+Set an override to `0` to ignore it. The `capture:` log shows the applied
+request. In CarLink, try **Large** instead of **Medium** to enlarge the iPhone UI.
+
 ## Test CarLink calls in two terminals
 
 Stock scrcpy forwards Android playback to the computer. Its `--audio-source=mic`

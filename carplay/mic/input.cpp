@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Input-only legacy HAL, loaded by fireos.hardware.audio.service (HIDL 4.0).
 #include <hardware/audio.h>
+#include <android/log.h>
+#include <algorithm>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -36,9 +38,51 @@ struct Input : audio_stream_in {
     int fd = -1;
     steady_clock::time_point next{}, retry{};
 
+    // A stream socket has no frame boundaries. Keep two extra 20 ms periods
+    // in reserve and never splice silence into a partially received sample.
+    uint8_t fifo[6 * period];
+    size_t queued = 0;
+    bool playing = false;
+    uint32_t delivered = 0, gaps = 0, dropped = 0, late = 0;
+    std::atomic<uint32_t> lost{0};
+
     void disconnect() {
-        if (fd >= 0) close(fd);
+        if (fd >= 0) {
+            close(fd);
+            __android_log_print(ANDROID_LOG_INFO, "SheldonMic",
+                    "24k frames=%u gaps=%u dropped=%u late_reads=%u", delivered, gaps, dropped, late);
+        }
         fd = -1;
+        queued = delivered = gaps = dropped = late = 0;
+        playing = false;
+    }
+
+    void pull(uint8_t* dst, size_t size) {
+        while (queued < sizeof(fifo)) {
+            ssize_t n = TEMP_FAILURE_RETRY(recv(fd, fifo + queued, sizeof(fifo) - queued, 0));
+            if (n < 0 && errno == EAGAIN) break;
+            if (n <= 0) {
+                disconnect();
+                return;
+            }
+            queued += n;
+        }
+        if (!playing && queued < 3 * period) return;
+        if (queued < size) {
+            playing = false;
+            ++gaps;
+            lost += size / 2;
+            return;
+        }
+        playing = true;
+        // Bound latency after a delayed AudioFlinger read. Drop whole periods only.
+        size_t skip = queued == sizeof(fifo) ? 3 * period : 0;
+        dropped += skip / 2;
+        lost += skip / 2;
+        memcpy(dst, fifo + skip, size);
+        delivered += size / 2;
+        queued -= skip + size;
+        memmove(fifo, fifo + skip + size, queued);
     }
 
     // Don't request duplex on open: AudioPolicy also probes inputs at boot.
@@ -52,18 +96,18 @@ struct Input : audio_stream_in {
             retry = now + milliseconds(250);
         }
         // Bound each read even when the car is absent or switching audio modes.
-        if (next < now - milliseconds(20)) next = now;
-        next += nanoseconds(bytes * 1000000000LL / (rate * sizeof(int16_t)));
-        std::this_thread::sleep_until(next);
-        ssize_t n = 0;
-        if (fd >= 0 && !muted) {
-            n = recv(fd, dst, bytes, 0);
-            if (n <= 0 || n % 2) {
-                if (n >= 0 || (errno != EAGAIN && errno != EINTR)) disconnect();
-                n = 0;
-            }
+        if (next < now - milliseconds(20)) {
+            if (playing) ++late;
+            next = now;
         }
-        memset(static_cast<char*>(dst) + n, 0, bytes - n);
+        memset(dst, 0, bytes);
+        for (size_t pos = 0; pos < bytes; pos += period) {
+            size_t size = std::min(period, bytes - pos);
+            next += nanoseconds(size * 1000000000LL / (rate * sizeof(int16_t)));
+            std::this_thread::sleep_until(next);
+            if (muted) disconnect();
+            if (fd >= 0) pull(static_cast<uint8_t*>(dst) + pos, size);
+        }
         return bytes;
     }
 };
@@ -102,7 +146,9 @@ int openInput(audio_hw_device*, audio_io_handle_t, audio_devices_t devices, audi
     s.get_parameters = [](const audio_stream*, const char*) { return strdup(""); };
     s.add_audio_effect = s.remove_audio_effect = [](const audio_stream*, effect_handle_t) { return 0; };
     in->set_gain = [](audio_stream_in*, float) { return -ENOSYS; };
-    in->get_input_frames_lost = [](audio_stream_in*) -> uint32_t { return 0; };
+    in->get_input_frames_lost = [](audio_stream_in* stream) {
+        return static_cast<Input*>(stream)->lost.exchange(0);
+    };
     in->read = [](audio_stream_in* stream, void* dst, size_t bytes) {
         return static_cast<Input*>(stream)->capture(dst, bytes);
     };

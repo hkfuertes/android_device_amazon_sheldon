@@ -449,8 +449,18 @@ impl AudioPlayer for MicPlayer {
             let mut buf = [0i16; 480]; // 20 ms @ 24 kHz
             let mut next = Instant::now();
             let mut meter = Meter::new("car mic");
+            let (mut blocks, mut waits, mut xruns, mut peak) = (0u64, 0u64, 0u64, 0usize);
             while run.load(Ordering::Relaxed) {
-                source.read(&mut buf);
+                // The pinned RTP consumer advances its timeline even on underflow.
+                // Never consume a future sample: the HAL clocks out silence on a stall.
+                let ready = source.stat_raw().readable;
+                if ready < buf.len() {
+                    waits += 1;
+                    thread::sleep(Duration::from_millis(4));
+                    continue;
+                }
+                peak = peak.max(ready);
+                if !source.read(&mut buf) { xruns += 1; }
                 meter.feed(&buf);
                 let mut bytes = [0u8; 960];
                 for (dst, sample) in bytes.chunks_exact_mut(2).zip(buf) {
@@ -461,9 +471,14 @@ impl AudioPlayer for MicPlayer {
                     mic::disconnect(&client);
                     break;
                 }
+                blocks += 1;
+                // Catch up short delays, never replay a long outage in a burst.
                 next += Duration::from_millis(20);
-                thread::sleep(next.saturating_duration_since(Instant::now()));
+                let now = Instant::now();
+                if now.saturating_duration_since(next) > Duration::from_millis(40) { next = now; }
+                thread::sleep(next.saturating_duration_since(now));
             }
+            eprintln!("car mic RTP: blocks={blocks} waits_4ms={waits} xruns={xruns} peak_frames={peak}");
         });
     }
     fn stop(&mut self, _drain: bool) {

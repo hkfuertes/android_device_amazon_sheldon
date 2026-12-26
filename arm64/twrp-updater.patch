@@ -1,0 +1,24 @@
+--- a/bootable/recovery/updater/Android.mk
++++ b/bootable/recovery/updater/Android.mk
+@@ -71,6 +71,10 @@
+ include $(CLEAR_VARS)
+ 
+ LOCAL_MODULE := updater
++ifeq ($(TARGET_PRODUCT):$(TARGET_ARCH),lineage_sheldon_car:arm64)
++# The installed TWRP is ARM32, regardless of the ROM architecture.
++LOCAL_MULTILIB := 32
++endif
+ LOCAL_LICENSE_KINDS := SPDX-license-identifier-Apache-2.0
+ LOCAL_LICENSE_CONDITIONS := notice
+ LOCAL_NOTICE_FILE := $(LOCAL_PATH)/../NOTICE
+--- a/build/make/core/Makefile
++++ b/build/make/core/Makefile
+@@ -5468,7 +5468,7 @@
+ # We can't build static executables when SANITIZE_TARGET=address
+ ifeq (,$(filter address, $(SANITIZE_TARGET)))
+ built_ota_tools += \
+-    $(call intermediates-dir-for,EXECUTABLES,updater)/updater
++    $(call intermediates-dir-for,EXECUTABLES,updater,,,$(filter lineage_sheldon_car:arm64,$(TARGET_PRODUCT):$(TARGET_ARCH)))/updater
+ endif
+ 
+ $(BUILT_TARGET_FILES_PACKAGE): PRIVATE_OTA_TOOLS := $(built_ota_tools)

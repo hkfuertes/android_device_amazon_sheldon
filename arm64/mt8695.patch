@@ -1,0 +1,321 @@
+diff --git a/arch/arm/boot/dts/mt8695.dtsi b/arch/arm/boot/dts/mt8695.dtsi
+index 1d2a2f29..c75dc228 100644
+--- a/arch/arm/boot/dts/mt8695.dtsi
++++ b/arch/arm/boot/dts/mt8695.dtsi
+@@ -134,7 +134,7 @@
+ 			sched-energy-costs = <&MT8695_CPU_COST_0
+ 					      &MT8695_CLUSTER_COST_0>;
+ 		};
+-		/include/ "mt8695-sched-energy.dtsi"
++		#include "mt8695-sched-energy.dtsi"
+ 	};
+ 
+ 	clocks {
+diff --git a/arch/arm64/Kconfig.platforms b/arch/arm64/Kconfig.platforms
+index 5fef6284..25dfaa3a 100644
+--- a/arch/arm64/Kconfig.platforms
++++ b/arch/arm64/Kconfig.platforms
+@@ -47,6 +47,12 @@ config ARCH_MEDIATEK
+ 	help
+ 	  Support for Mediatek MT65xx & MT81xx ARMv8 SoCs
+ 
++config MACH_MT8695
++	bool "MediaTek MT8695 SoC"
++	depends on ARCH_MEDIATEK
++	select ARM_GIC_V3
++	select MTK_TIMER
++
+ config ARCH_QCOM
+ 	bool "Qualcomm Platforms"
+ 	select PINCTRL
+diff --git a/arch/arm64/Makefile b/arch/arm64/Makefile
+index 6340d325..e621384f 100644
+--- a/arch/arm64/Makefile
++++ b/arch/arm64/Makefile
+@@ -145,9 +145,11 @@ archclean:
+ # asm-offsets.h is built in prepare0, for which archprepare is a dependency.
+ # Therefore we need to generate the header after prepare0 has been made, hence
+ # this hack.
++ifeq ($(KBUILD_EXTMOD),)
+ prepare: vdso_prepare
+ vdso_prepare: prepare0
+ 	$(Q)$(MAKE) $(build)=arch/arm64/kernel/vdso include/generated/vdso-offsets.h
++endif
+ 
+ define archhelp
+   echo  '* Image.gz      - Compressed kernel image (arch/$(ARCH)/boot/Image.gz)'
+diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
+index e0a4bff2..7359c55c 100644
+--- a/arch/arm64/boot/dts/mediatek/Makefile
++++ b/arch/arm64/boot/dts/mediatek/Makefile
+@@ -1,5 +1,6 @@
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6795-evb.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8173-evb.dtb
++dtb-$(CONFIG_MACH_MT8695) += sheldon.dtb
+ 
+ always		:= $(dtb-y)
+ subdir-y	:= $(dts-dirs)
+diff --git a/arch/arm64/boot/dts/mediatek/sheldon.dts b/arch/arm64/boot/dts/mediatek/sheldon.dts
+new file mode 100644
+index 00000000..e032ca2b
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/sheldon.dts
+@@ -0,0 +1,2 @@
++// SPDX-License-Identifier: GPL-2.0
++#include "../../../../arm/boot/dts/sheldon.dts"
+diff --git a/arch/arm64/include/asm/compat.h b/arch/arm64/include/asm/compat.h
+index eb8432bb..c229971a 100644
+--- a/arch/arm64/include/asm/compat.h
++++ b/arch/arm64/include/asm/compat.h
+@@ -303,6 +303,8 @@ static inline int is_compat_task(void)
+ 	return test_thread_flag(TIF_32BIT);
+ }
+ 
++#define in_compat_syscall() is_compat_task()
++
+ static inline int is_compat_thread(struct thread_info *thread)
+ {
+ 	return test_ti_thread_flag(thread, TIF_32BIT);
+diff --git a/arch/arm64/include/asm/topology.h b/arch/arm64/include/asm/topology.h
+index bbd362cd..111c88ad 100644
+--- a/arch/arm64/include/asm/topology.h
++++ b/arch/arm64/include/asm/topology.h
+@@ -31,6 +31,20 @@ extern unsigned long cpufreq_scale_max_freq_capacity(int cpu);
+ #define arch_scale_cpu_capacity scale_cpu_capacity
+ extern unsigned long scale_cpu_capacity(struct sched_domain *sd, int cpu);
+ 
++#ifdef CONFIG_MACH_MT8695
++/* Sheldon has a single cluster of four identical Cortex-A53 cores. */
++static inline int arch_cpu_is_big(unsigned int cpu) { return 0; }
++static inline int arch_get_nr_clusters(void) { return 1; }
++static inline int arch_get_cluster_id(unsigned int cpu) { return 0; }
++static inline void arch_get_cluster_cpus(struct cpumask *mask, int cluster)
++{
++	cpumask_copy(mask, cluster == 0 ? cpu_possible_mask : cpu_none_mask);
++}
++#define topology_max_cpu_capacity(cpu) scale_cpu_capacity(NULL, cpu)
++#define topology_cur_cpu_capacity(cpu) \
++	(topology_max_cpu_capacity(cpu) * arch_scale_freq_capacity(NULL, cpu) >> SCHED_CAPACITY_SHIFT)
++#endif
++
+ #include <asm-generic/topology.h>
+ 
+ #endif /* _ASM_ARM_TOPOLOGY_H */
+diff --git a/arch/arm64/kernel/ptrace.c b/arch/arm64/kernel/ptrace.c
+index beff0fb1..afed1105 100644
+--- a/arch/arm64/kernel/ptrace.c
++++ b/arch/arm64/kernel/ptrace.c
+@@ -1255,7 +1255,7 @@ static void tracehook_report_syscall(struct pt_regs *regs,
+ asmlinkage int syscall_trace_enter(struct pt_regs *regs)
+ {
+ 	/* Do the secure computing check first; failures should be fast. */
+-	if (secure_computing() == -1)
++	if (secure_computing(NULL) == -1)
+ 		return -1;
+ 
+ 	if (test_thread_flag(TIF_SYSCALL_TRACE))
+diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
+index 4bc5bc94..d4cc10d0 100644
+--- a/arch/arm64/kernel/setup.c
++++ b/arch/arm64/kernel/setup.c
+@@ -39,7 +39,6 @@
+ #include <linux/fs.h>
+ #include <linux/proc_fs.h>
+ #include <linux/memblock.h>
+-#include <linux/of_iommu.h>
+ #include <linux/of_fdt.h>
+ #include <linux/of_platform.h>
+ #include <linux/efi.h>
+@@ -379,7 +378,6 @@ void __init setup_arch(char **cmdline_p)
+ static int __init arm64_device_init(void)
+ {
+ 	if (of_have_populated_dt()) {
+-		of_iommu_init();
+ 		of_platform_populate(NULL, of_default_bus_match_table,
+ 				     NULL, NULL);
+ 	} else if (acpi_disabled) {
+diff --git a/drivers/misc/mediatek/Makefile b/drivers/misc/mediatek/Makefile
+index 56839978..76bfb7cb 100644
+--- a/drivers/misc/mediatek/Makefile
++++ b/drivers/misc/mediatek/Makefile
+@@ -13,6 +13,11 @@
+ 
+ #$(call all-subdir-src-or-makefile)
+ subdir-ccflags-y += -Werror
++# Keep diagnostics visible with newer cross compilers.
++ifeq ($(CONFIG_MACH_MT8695),y)
++subdir-ccflags-$(CONFIG_ARM64) += $(call cc-option,-Wno-error=enum-int-mismatch) \
++	$(call cc-option,-Wno-error=address) $(call cc-option,-Wno-error=misleading-indentation)
++endif
+ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
+ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(CONFIG_MTK_PLATFORM)/include
+ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/
+diff --git a/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmicec.c b/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmicec.c
+index 4189a34c..af9479fb 100644
+--- a/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmicec.c
++++ b/drivers/misc/mediatek/hdmi/hdmitx/mt8695/hdmicec.c
+@@ -2853,7 +2853,7 @@ void hdmi_SetPhysicCECAddress(unsigned short u2pa, unsigned char u1la)
+ 
+ bool hdmi_cec_factory_test(void)
+ {
+-	CEC_DRV_ADDR_CFG cecsetAddr;
++	CEC_DRV_ADDR_CFG cecsetAddr = { 0 };
+ 	CEC_SEND_MSG txdata;
+ 	unsigned int result;
+ 	CEC_FRAME_DESCRIPTION_IO rxdata;
+diff --git a/drivers/misc/mediatek/ram_console/mtk_ram_console.c b/drivers/misc/mediatek/ram_console/mtk_ram_console.c
+index 06929de5..d34bc0a3 100644
+--- a/drivers/misc/mediatek/ram_console/mtk_ram_console.c
++++ b/drivers/misc/mediatek/ram_console/mtk_ram_console.c
+@@ -520,7 +520,12 @@ static void *remap_lowmem(phys_addr_t start, phys_addr_t size)
+ 	page_start = start - offset_in_page(start);
+ 	page_count = DIV_ROUND_UP(size + offset_in_page(start), PAGE_SIZE);
+ 
++#ifdef CONFIG_ARM64
++	/* The packed DRAM log uses unaligned stores. Device memory faults on them. */
++	prot = pgprot_writecombine(PAGE_KERNEL);
++#else
+ 	prot = pgprot_noncached(PAGE_KERNEL);
++#endif
+ 
+ 	pages = kmalloc_array(page_count, sizeof(struct page *), GFP_KERNEL);
+ 	if (!pages)
+diff --git a/drivers/misc/mediatek/video/mt8695/dispsys/osd/disp_osd_debug.c b/drivers/misc/mediatek/video/mt8695/dispsys/osd/disp_osd_debug.c
+index 90853732..16db77b6 100644
+--- a/drivers/misc/mediatek/video/mt8695/dispsys/osd/disp_osd_debug.c
++++ b/drivers/misc/mediatek/video/mt8695/dispsys/osd/disp_osd_debug.c
+@@ -97,6 +97,10 @@ typedef struct {
+ 
+ int disp_osd_dump_plane(unsigned int plane)
+ {
++#ifdef CONFIG_ARM64
++	/* The diagnostic plane dump receives a truncated CPU address. */
++	return -EOPNOTSUPP;
++#else
+ 	char file_name[512] = "osd.raw";
+ 	char bmp_name[] = "osd.bmp";
+ 	unsigned int p_bitmap;
+@@ -208,6 +212,7 @@ int disp_osd_dump_plane(unsigned int plane)
+ 	}
+ 
+ 	return ret;
++#endif
+ }
+ 
+ 
+@@ -337,7 +342,7 @@ int disp_osd_dump_byframe_init(unsigned int plane)
+ 
+ 	if (osd_trace_info.tracebuf == NULL) {
+ 		osd_trace_info.tracebuf = vmalloc(OSD_TRACE_BUFFER_SIZE);
+-		if (osd_trace_info.tracebuf) {
++		if (!osd_trace_info.tracebuf) {
+ 			OSDERR("Allocate trace buffer failed!!\n");
+ 			filp_close(filp, NULL);
+ 			return -1;
+diff --git a/drivers/pinctrl/mediatek/pinctrl-mtk-common.h b/drivers/pinctrl/mediatek/pinctrl-mtk-common.h
+index c8ee8f27..828ee3dd 100644
+--- a/drivers/pinctrl/mediatek/pinctrl-mtk-common.h
++++ b/drivers/pinctrl/mediatek/pinctrl-mtk-common.h
+@@ -373,7 +373,7 @@ struct mtk_pinctrl_devdata {
+ 	unsigned int	n_pin_drve4;
+ 	const struct mtk_pin_info	*pin_drve8_grps;
+ 	unsigned int	n_pin_drve8;
+-	const const struct mtk_pin_drv_grp	*pin_drv_grp;
++	const struct mtk_pin_drv_grp	*pin_drv_grp;
+ 	unsigned int	n_pin_drv_grps;
+ 	int (*spec_pull_set)(struct regmap *reg, unsigned int pin,
+ 			unsigned char align, bool isup, unsigned int arg);
+diff --git a/drivers/staging/android/mtk_ion/mtk/compat_ion.h b/drivers/staging/android/mtk_ion/mtk/compat_ion.h
+new file mode 100644
+index 00000000..c86e70a7
+--- /dev/null
++++ b/drivers/staging/android/mtk_ion/mtk/compat_ion.h
+@@ -0,0 +1,75 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef MTK_COMPAT_ION_H
++#define MTK_COMPAT_ION_H
++
++/* Mirror the 32-bit wire layout in ion_drv.h, not native pointers. */
++struct compat_ion_sys_cache_sync_param {
++	compat_int_t handle;
++	compat_uptr_t va;
++	compat_uint_t size, sync_type;
++};
++
++struct compat_ion_dma_param {
++	compat_int_t handle;
++	compat_uptr_t va;
++	compat_uint_t size, dma_type, dma_dir;
++};
++
++struct compat_ion_sys_get_phys_param {
++	compat_int_t handle;
++	compat_uint_t phy_addr;
++	compat_ulong_t len;
++};
++
++struct compat_ion_sys_get_client_param {
++	compat_uint_t client;
++};
++
++struct compat_ion_sys_client_name {
++	char name[ION_MM_DBG_NAME_LEN];
++};
++
++struct compat_ion_sys_data {
++	compat_uint_t sys_cmd;
++	union {
++		struct compat_ion_sys_cache_sync_param cache_sync_param;
++		struct compat_ion_sys_get_phys_param get_phys_param;
++		struct compat_ion_sys_get_client_param get_client_param;
++		struct compat_ion_sys_client_name client_name_param;
++		struct compat_ion_dma_param dma_param;
++		/* record_param is not a supported compat operation. */
++		compat_uint_t record[12 + BACKTRACE_SIZE];
++	};
++};
++
++struct compat_ion_mm_config_buffer_param {
++	compat_int_t handle, module_id;
++	compat_uint_t security, coherent, reserve_iova_start, reserve_iova_end;
++};
++
++struct compat_ion_mm_buf_debug_info {
++	compat_int_t handle;
++	char dbg_name[ION_MM_DBG_NAME_LEN];
++	compat_uint_t value1, value2, value3, value4;
++};
++
++struct compat_ion_mm_sf_buf_info {
++	compat_int_t handle;
++	compat_uint_t info[ION_MM_SF_BUF_INFO_LEN];
++};
++
++struct compat_ion_mm_data {
++	compat_uint_t mm_cmd;
++	union {
++		struct compat_ion_mm_config_buffer_param config_buffer_param;
++		struct compat_ion_mm_buf_debug_info buf_debug_info_param;
++		struct compat_ion_mm_sf_buf_info sf_buf_info_param;
++	};
++};
++
++int compat_get_ion_sys_data(struct compat_ion_sys_data __user *, struct ion_sys_data __user *);
++int compat_put_ion_sys_data(struct compat_ion_sys_data __user *, struct ion_sys_data __user *);
++int compat_get_ion_mm_data(struct compat_ion_mm_data *, struct ion_mm_data *);
++int compat_put_ion_mm_data(struct compat_ion_mm_data *, struct ion_mm_data *);
++
++#endif
+diff --git a/sound/soc/mediatek/mt8695/mt8695_evb.c b/sound/soc/mediatek/mt8695/mt8695_evb.c
+index 76cf7be1..8969a383 100644
+--- a/sound/soc/mediatek/mt8695/mt8695_evb.c
++++ b/sound/soc/mediatek/mt8695/mt8695_evb.c
+@@ -293,7 +293,7 @@ static int mt8695_evb_dev_probe(struct platform_device *pdev)
+ 		if (ret < 0)
+ 			dev_err(card->dev, "%s failed to init tdm adc reset gpio %d\n",
+ 				__func__, ret);
+-			gpio_set_value(card_data->tdmadc_rst_gpio, 1);
++		gpio_set_value(card_data->tdmadc_rst_gpio, 1);
+ 	}
+ 	/* default enable AK4438VN power */
+ 	if (gpio_is_valid(card_data->dac_rst_gpio)) {

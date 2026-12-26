@@ -270,6 +270,7 @@ ifeq ($(TARGET_PRODUCT),lineage_sheldon_car)
 # Fire OS remote submix blocks playback after ~4 writes. Use the packaged AOSP HAL.
 PRODUCT_COPY_FILES := $(filter-out %/audio.r_submix.mt8695.so %/etc/audio_policy_configuration.xml,$(PRODUCT_COPY_FILES))
 PRODUCT_PACKAGES += sheldon_car_audio_policy audio.carplay.default
+include device/amazon/sheldon/arm64/graphics.mk
 
 # Keep the MT7663 driver and chip HAL. Fire OS hostapd lacks a HAL and the
 # 1.1 supplicant cannot create a Wi-Fi Direct group on a requested frequency.

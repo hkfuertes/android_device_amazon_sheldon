@@ -140,7 +140,10 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
     if w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0 {
         return Err(format!("invalid AVC 4:2:0 display size {w}x{h}").into());
     }
+    let physical = display::physical_density(w, h, disp.width_physical, disp.height_physical);
+    let uuid = disp.uuid.clone();
     info!("car {:?} {:?}: display {w}x{h}@{fps}, {} HID devices", info.manufacturer, info.model, info.hid_devices.len());
+    eprintln!("display {uuid:?}: {w}x{h} px, {}x{} mm, auto_dpi={physical:?}", disp.width_physical, disp.height_physical);
     for f in &info.audio_formats {
         info!("car audio format: {f:?}");
     }
@@ -183,7 +186,7 @@ async fn run_session(tx: TeardownGuard<AirPlayTransmitterProxyRef>) -> Res<()> {
         while early && prop("sys.boot_completed", "0") != "1" {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        tokio::task::spawn_blocking(move || capture(w, h, fps)).await?
+        tokio::task::spawn_blocking(move || capture(w, h, fps, physical, &uuid)).await?
     };
     tokio::pin!(ready);
     let mut android: Option<Android> = None;
@@ -554,12 +557,11 @@ struct Android {
 }
 
 impl Android {
-    fn start(w: u32, h: u32, fps: u32, encoder: &str) -> io::Result<Self> {
+    fn start(w: u32, h: u32, fps: u32, density: u32, encoder: &str) -> io::Result<Self> {
         let size = format!("{w}x{h}");
-        let density = prop("persist.vendor.carplay.density", &display::density(w, h).to_string());
         eprintln!("capture: {size}@{fps} density={density} encoder={encoder:?}");
         sh(&["wm", "size", &size]);
-        sh(&["wm", "density", &density]);
+        sh(&["wm", "density", &density.to_string()]);
         // car screen is landscape: portrait-only apps get letterboxed instead of rotating the display
         sh(&["wm", "user-rotation", "lock", "0"]);
         sh(&["wm", "set-ignore-orientation-request", "true"]);
@@ -679,7 +681,8 @@ fn sh(args: &[&str]) {
 const SW_ENCODER: &str = "OMX.google.h264.encoder";
 
 /// Select the input path on every connection, before creating the codec and EGL surface.
-fn capture(w: u32, h: u32, fps: u32) -> Res<(Android, UnixStream, UnixStream, Packet, Packet)> {
+fn capture(w: u32, h: u32, fps: u32, physical: Option<u32>, uuid: &str) -> Res<(Android, UnixStream, UnixStream, Packet, Packet)> {
+    let density = display::density(w, h, physical, uuid, |key| prop(key, ""));
     let started = Instant::now();
     let configured = std::env::var("CATPLAY_ENCODER").unwrap_or_else(|_| prop("persist.vendor.carplay.encoder", ""));
     let mut encoders = Vec::new();
@@ -695,7 +698,7 @@ fn capture(w: u32, h: u32, fps: u32) -> Res<(Android, UnixStream, UnixStream, Pa
         encoders.push(SW_ENCODER);
     }
     for enc in encoders {
-        let android = Android::start(w, h, fps, enc)?;
+        let android = Android::start(w, h, fps, density, enc)?;
         eprintln!("capture +{} ms: scrcpy spawned", started.elapsed().as_millis());
         let init = (|| -> Res<_> {
             let mut video = android.connect()?;
@@ -800,7 +803,8 @@ async fn stream() -> Res<()> {
         OpenOptions::new().write(true).create_new(true).mode(0o600).open(p)
     }).transpose()?;
     let timed = pcm.is_some();
-    let (_android, video, mut audio, config, first_key) = capture(800, 480, 60)?;
+    let lg = display::physical_density(800, 480, 176, 99);
+    let (_android, video, mut audio, config, first_key) = capture(800, 480, 60, lg, "")?;
     let start = tokio::time::Instant::now();
     let end = start + Duration::from_secs(30);
     audio.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -855,7 +859,7 @@ fn selftest(w: u32, h: u32, fps: u32) -> Res<()> {
     }
     info!("selftest: uhid touchscreen OK");
 
-    let (android, mut video, mut audio, first, first_key) = capture(w, h, fps)?;
+    let (android, mut video, mut audio, first, first_key) = capture(w, h, fps, None, "")?;
     info!("selftest: SPS/PPS {} bytes, starts {:02x?}", first.data.len(), &first.data[..first.data.len().min(8)]);
     let audio_pkts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let ap = audio_pkts.clone();

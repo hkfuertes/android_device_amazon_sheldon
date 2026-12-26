@@ -56,8 +56,25 @@ int main(int argc, char **argv) {
         assert(!dev->set_mic_mute(dev, false));
         assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
         int peer = accept(sock, NULL, NULL);
-        assert(peer >= 0 && write(peer, tone, sizeof(tone)) == sizeof(tone));
+        assert(peer >= 0);
+        // Split a sample across reads, then vary delivery by two 20 ms periods.
+        uint8_t frames[3][sizeof(pcm)];
+        for (size_t j = 0; j < sizeof(frames); j++) ((uint8_t*)frames)[j] = j % 251;
+        assert(write(peer, frames, 961) == 961);
+        assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
+        assert(write(peer, (uint8_t*)frames + 961, sizeof(frames) - 961) == sizeof(frames) - 961);
+        for (int j = 0; j < 3; j++) {
+            assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm));
+            assert(!memcmp(pcm, frames[j], sizeof(pcm)));
+        }
+        assert(in->get_input_frames_lost(in) == 0);
+        assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));
+        assert(in->get_input_frames_lost(in) == 480 && in->get_input_frames_lost(in) == 0);
+        // After a stall discard three stale blocks, not the current speech.
+        assert(write(peer, frames, sizeof(frames)) == sizeof(frames));
+        for (int j = 0; j < 3; j++) assert(write(peer, tone, sizeof(tone)) == sizeof(tone));
         assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, tone, sizeof(pcm)));
+        assert(in->get_input_frames_lost(in) == 3 * 480);
         if (!i) {
             assert(!dev->set_mic_mute(dev, true));
             assert(in->read(in, pcm, sizeof(pcm)) == sizeof(pcm) && !memcmp(pcm, silence, sizeof(pcm)));

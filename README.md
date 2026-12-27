@@ -9,6 +9,14 @@ Car uses CatPlay, not USBMUX or OkCarLink. It starts as a USB device, then
 becomes the host and uses the head unit's NCM interface. The included CarLink
 Android app is separate from this USB transport.
 
+Sheldon waits 100 ms after acknowledging `0x51` before switching to host.
+To test the previous 1 s delay, set `persist.vendor.carplay.role_delay_ms` to
+`1000` and reboot; set it to `100` to restore the new timing. This affects
+USB negotiation only, not video, touch latency or the iPhone's display zoom.
+The 4.4 gadget port includes CatPlay `04a81c4`, `3611b13`, `6fecf73` and
+`765e4d6` from the Buildroot `bcbc40e1` baseline. It keeps Sheldon's MTU3
+role backend and the existing Android Rust audio pipeline.
+
 Car reports its default display as finger-operated even with no physical
 touchscreen. This lets CarLink select touch input for scrcpy and the car's
 HID instead of defaulting to rotary focus. To check a new session, look

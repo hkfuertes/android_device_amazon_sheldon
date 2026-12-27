@@ -2,7 +2,7 @@
 # Builds carplay/prebuilt/catplay_android (ARMv7, Android 13 / Bionic):
 #   docker build -t catplay-bionic carplay/catplay_android
 #   docker run --rm -v /mnt/DATA:/mnt/DATA -v /mnt/DATA/los-build/cargo:/cargo catplay-bionic "$PWD/carplay/build-daemon.sh"
-# catplay is pinned to the same commit the g_iphone kernel modules were imported from.
+# Rust uses the original gadget baseline; the 4.4 modules also carry USB-only backports.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CATPLAY_REV=bc6edae49554f2d0160b18ed18fc7b7376353115

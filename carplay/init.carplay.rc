@@ -20,7 +20,8 @@ on property:vendor.carplay.active=1
     insmod /vendor/lib/modules/iap2_usb_bulk.ko
     insmod /vendor/lib/modules/iap2_scan.ko
     insmod /vendor/lib/modules/iap2_hid.ko
-    insmod /vendor/lib/modules/g_iphone.ko
+    # Keep EP0's status stage, but meet the shorter Kia role-switch window.
+    insmod /vendor/lib/modules/g_iphone.ko role_switch_defer_ms=${persist.vendor.carplay.role_delay_ms:-100}
     insmod /vendor/lib/modules/hid-multitouch.ko
     mount debugfs debugfs /sys/kernel/debug
     write /proc/sys/net/ipv6/conf/default/disable_ipv6 0

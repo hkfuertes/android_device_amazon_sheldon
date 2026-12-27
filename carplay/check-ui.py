@@ -15,6 +15,7 @@ for xml, feature in [('car', 'touchscreen'), ('tablet_core_hardware', 'faketouch
 
 rc = (here / 'init.carplay.rc').read_text()
 assert 'persist.vendor.carplay.enable' not in rc
+assert 'g_iphone.ko role_switch_defer_ms=${persist.vendor.carplay.role_delay_ms:-100}' in rc
 for action in rc.split('\n\n'):
     if 'insmod ' in action or 'start vendor.catplay' in action:
         assert 'vendor.carplay.active=1' in action

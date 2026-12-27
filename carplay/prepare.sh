@@ -22,6 +22,7 @@ apply frameworks/base 0007-sheldon-no-battery
 apply external/wpa_supplicant_8 0008-sheldon-wifi-country
 apply packages/modules/Wifi 0009-sheldon-softap-channels
 apply frameworks/base 0010-sheldon-car-touchscreen
+apply kernel/amazon/mt8695 0011-mtu3-single-disconnect
 
 # PackageManager does not extract JNI from a bundled system APK.
 unzip -joq "$here/carlink/CarLink.apk" 'lib/armeabi-v7a/*.so' -d "$here/carlink/jni"

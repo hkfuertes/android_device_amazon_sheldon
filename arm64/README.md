@@ -1,6 +1,18 @@
 # Sheldon ARM64 kernel experiment
 
-Experimental Android 13 Car target with an AArch64 kernel, `zygote64_32` and the existing 32-bit Amazon media HALs. TV stays ARM32. The boot-only probe below is distinct from the full multilib build. Neither is hardware-validated. Do not flash `Image.gz-dtb`.
+Experimental Android 13 Car target with an AArch64 kernel, `zygote64_32` and the existing 32-bit Amazon media HALs. TV stays ARM32. The boot-only probe below is distinct from the full multilib build. Do not flash `Image.gz-dtb`.
+
+## Hardware bring-up: multilib Car
+
+One dual-bootloader Sheldon reached Quickstep with the corrected kernel and vendor filenames on top of release 8. With an HDMI dummy, scrcpy 5.0.1 over USB recorded 1280×720 H.264 and Opus while switching between Settings and Home. SurfaceFlinger reported PowerVR Rogue GE8300, GLES 3.2, DDK 1.13@5776728. The MTK encoder and GPU YV12 path were active. This does not validate audible playback, sustained use or a session in a car.
+
+- The TQ loader needs `rgx.sh.22.68.54.30`; it does not fall back to `rgx.sh`. WSEGL opens `gralloc.rogue.so` while Android selects `gralloc.mt8695.so`. For both ABIs the two names must resolve to one file. Installing two identical copies loads separate buffer registries and causes `GrallocIncRef` failures and launcher crashes. The test stick uses hard links; the ROM uses relative symlinks.
+- `ged/sheldon_ged.c` provides only the four gralloc-extra metadata operations from MediaTek's GED ABI, not DVFS or event hints. The interface follows `drivers/gpu/mediatek/ged/include/ged_bridge_id.h` from LineageOS `android_kernel_amazon_mt8188` at `c12119cd9b0257cf1212954a152f217c6f30a122`. Compile `ged/check.c` with the API 33 NDK for each ABI and run both on the test device. Both must print `GED_METADATA_OK`.
+- TI's legacy Android sync path needs two updates per fence. Cache maintenance must use kernel mappings, not direct user addresses. The MTK ION multimedia heap supplies the required DMA-BUF `vmap` and `vunmap` hooks. Check for `PVRSRV_ERROR_PMR_NO_KERNEL_MAPPING` and `OSCPUCacheInvalidateRangeKM` faults when exercising the UI.
+
+Release 9 required the gralloc hard-link correction above. Do not reinstall the original release 9 ZIP over a corrected device. The ARM32 FairPlay and Widevine services started with `android.hardware.drm@1.1.vendor:32`; protected playback was not tested.
+
+With scrcpy 5.0.1, an animated map and `OMX.MTK.VIDEO.ENCODER.AVC` at 8 Mbps, the corrected stick encoded 59.78 unique fps at 800×480, 59.90 at 1280×720 and 40.82 at 1920×1080 with a 60 fps limit. At 1080p with a 30 fps limit it delivered 29.86 fps. The encoder used `/dev/Vcodec1`. One 1080p60 teardown restarted `media.codec` (`LWProducerListener::onBufferReleased`, HIDL `DEAD_OBJECT`); the subsequent 1080p30 and 800×480 runs closed normally.
 
 ## Minimal Car profile
 
@@ -71,7 +83,7 @@ python3 arm64/smoke.py "$work/build" "$work/boot.img"
 
 The initial emulation found an ARM64 alignment fault in `ram_console_early_init`: Device memory does not allow the DRAM log's unaligned accesses. With the DRAM mapping changed to Normal non-cacheable, `QEMU_FIRST_STAGE_OK` confirms four emulated Cortex-A53 CPUs and execution of Android 13 ARM32 init up to the wait for `system` and `vendor`. A separate temporary static AArch64 PID 1 also logged a marker and successfully executed the same ARM32 init.
 
-QEMU loads the decompressed kernel and ramdisk directly using its own virtual board and boot addresses. Five board-only initcalls are omitted **in the virtual machine only**. This does not test the physical loader, MediaTek firmware, DRAM layout, onboard storage, or Android second stage. The real loader's final `/chosen` properties and the specific stick's ARM64 support are still unverified.
+QEMU loads the decompressed kernel and ramdisk directly using its own virtual board and boot addresses. Five board-only initcalls are omitted **in the virtual machine only**. This does not test the physical loader, MediaTek firmware, DRAM layout, onboard storage, or Android second stage. Successful emulation does not establish that a particular stick has a dual-capable loader.
 
 ## TWRP probe and fallback
 
@@ -86,4 +98,4 @@ Use a trusted OTA: its ARM32 updater runs in recovery. Packaging repeats the fir
 - `sheldon-arm64-probe.zip`: experimental AArch64 kernel with 32-bit Android init. Use an HDMI dummy before power-on to select USB ADB, not CarPlay. Do not expect 64-bit APK support.
 - `sheldon-arm32-stock.zip`: the matching original ARM32 stock boot image, zero-padded to the readback block boundary if needed. No Magisk. This does **not** restore an existing customized boot image.
 
-Before hardware testing, confirm the serial and save an independent, verified backup of the stick's current boot partition. Keep it off-device along with a tested recovery entry method. The offline installer check ran the real updater under QEMU user emulation against an isolated regular file. It refused an unknown device; with the device property simulated as `sheldon`, both writes and readbacks passed. Recovery wrapping and boot remain untested.
+Before hardware testing, confirm the serial and save an independent, verified backup of the stick's current boot partition. Keep it off-device along with a tested recovery entry method. The offline installer check ran the real updater under QEMU user emulation against an isolated regular file. It refused an unknown device; with the device property simulated as `sheldon`, both writes and readbacks passed. This check does not exercise recovery wrapping or boot.

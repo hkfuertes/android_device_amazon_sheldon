@@ -20,6 +20,11 @@ for sym in ('compat_sys_execve', 'compat_sys_ioctl', 'compat_ion_ioctl', 'binder
             'pvr_compat_ioctl', 'PVRSRVDriverInit', 'mtk_timer_get_cnt'):
     assert sym in symbols, sym
 assert symbols.count('vcodec_unlocked_compat_ioctl') == 2  # decoder and encoder
+if b'5776728' in (boot / 'Image').read_bytes():
+    assert 'ge_ioctl' in symbols and 'ion_dma_buf_vmap' in symbols
+    profile = (work / 'k44/drivers/gpu/img-rogue/profile/config_kernel.h').read_text().splitlines()
+    assert '#define UPDATE_FENCE_CHECKPOINT_COUNT 2' in profile
+    assert '#define CACHEFLUSH_NO_KMRBF_USING_UMVA' in profile
 
 blob = (boot / 'Image.gz-dtb').read_bytes()
 stream = zlib.decompressobj(31)

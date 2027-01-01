@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the Car target_files ZIP (not the block OTA). Requires aapt2 on PATH."""
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,14 @@ with zipfile.ZipFile(sys.argv[1]) as target:
                'BackupRestoreConfirmation SharedStorageBackup WallpaperBackup'.split())
     if keep - apps or omit & apps:
         sys.exit(f'Missing: {sorted(keep - apps)}; unexpected: {sorted(omit & apps)}')
+    for lib in ('lib', 'lib64'):
+        gralloc = 'VENDOR/' + lib + '/hw/gralloc.'
+        alias = target.getinfo(gralloc + 'rogue.so')
+        if not stat.S_ISLNK(alias.external_attr >> 16) or target.read(alias) != b'gralloc.mt8695.so':
+            sys.exit(f'{alias.filename} must be a symlink, not a second gralloc instance')
+        target.getinfo(gralloc + 'mt8695.so')
+    assert target.read('VENDOR/firmware/rgx.sh.22.68.54.30') == target.read('VENDOR/firmware/rgx.sh')
+    assert target.read('VENDOR/lib/android.hardware.drm@1.1.so')[:5] == b'\x7fELF\x01'
     features = ElementTree.fromstring(target.read('SYSTEM/etc/permissions/sheldon_car.xml'))
     if features.find("unavailable-feature[@name='android.software.managed_users']") is None:
         sys.exit('Work profiles require ManagedProvisioning')

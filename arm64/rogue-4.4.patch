@@ -40,13 +40,15 @@ diff --git a/profile/config_kernel.h b/profile/config_kernel.h
 index c8c0c83..11b7de9 100644
 --- a/profile/config_kernel.h
 +++ b/profile/config_kernel.h
-@@ -118,6 +118,7 @@
+@@ -118,6 +118,8 @@
  #define PVR_LINUX_PHYSMEM_MAX_ALLOC_ORDER_NUM 2
  #define PVR_LINUX_KMALLOC_ALLOCATION_THRESHOLD 16384
  #define SUPPORT_NATIVE_FENCE_SYNC
 +#define SUPPORT_LINUX_DVFS
++#define CACHEFLUSH_NO_KMRBF_USING_UMVA
  #define PVRSRV_STALLED_CCB_ACTION
- #define UPDATE_FENCE_CHECKPOINT_COUNT 1
+-#define UPDATE_FENCE_CHECKPOINT_COUNT 1
++#define UPDATE_FENCE_CHECKPOINT_COUNT 2
  #define PVR_DRM_NAME "pvr"
 diff --git a/profile/config_kernel.mk b/profile/config_kernel.mk
 index d9217ec..7a0f4dc 100644

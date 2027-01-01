@@ -1,3 +1,33 @@
+diff --git a/drivers/staging/android/mtk_ion/ion.c b/drivers/staging/android/mtk_ion/ion.c
+--- a/drivers/staging/android/mtk_ion/ion.c
++++ b/drivers/staging/android/mtk_ion/ion.c
+@@ -1240,7 +1240,26 @@
+ 	return;
+ }
+ 
++/* The MTK multimedia heap already maps the entire buffer at offset zero. */
++static void *ion_dma_buf_vmap(struct dma_buf *dmabuf)
++{
++	struct ion_buffer *buffer = dmabuf->priv;
++	void *addr;
++
++	if (buffer->heap->type != (int)ION_HEAP_TYPE_MULTIMEDIA)
++		return NULL;
++	addr = ion_dma_buf_kmap(dmabuf, 0);
++	return IS_ERR(addr) ? NULL : addr;
++}
++
++static void ion_dma_buf_vunmap(struct dma_buf *dmabuf, void *addr)
++{
++	ion_dma_buf_kunmap(dmabuf, 0, addr);
++}
++
+ static struct dma_buf_ops dma_buf_ops = {
++	.vmap = ion_dma_buf_vmap,
++	.vunmap = ion_dma_buf_vunmap,
+ 	.map_dma_buf = ion_map_dma_buf,
+ 	.unmap_dma_buf = ion_unmap_dma_buf,
+ 	.mmap = ion_mmap,
 diff --git a/arch/arm/boot/dts/mt8695.dtsi b/arch/arm/boot/dts/mt8695.dtsi
 index 1d2a2f29..c75dc228 100644
 --- a/arch/arm/boot/dts/mt8695.dtsi

@@ -28,3 +28,6 @@ cp "$old"/services/system/rgx_mt8695/mtk_{gpu_misc.c,gpu_misc.h,gpu_thermal.c,gp
 git -C rogue apply --no-index "$here/rogue-4.4.patch"
 mv "$old" amazon-rogue
 mv rogue "$old"
+# 4.4 uses legacy Android sync (two updates per fence, see TI core.mk).
+cp "$here/ged/sheldon_ged.c" k44/drivers/gpu/
+echo 'obj-$(CONFIG_ROGUE_GE8300) += sheldon_ged.o' >> k44/drivers/gpu/Makefile

@@ -14,6 +14,12 @@ Release 9 required the gralloc hard-link correction above. Do not reinstall the 
 
 With scrcpy 5.0.1, an animated map and `OMX.MTK.VIDEO.ENCODER.AVC` at 8 Mbps, the corrected stick encoded 59.78 unique fps at 800×480, 59.90 at 1280×720 and 40.82 at 1920×1080 with a 60 fps limit. At 1080p with a 30 fps limit it delivered 29.86 fps. The encoder used `/dev/Vcodec1`. One 1080p60 teardown restarted `media.codec` (`LWProducerListener::onBufferReleased`, HIDL `DEAD_OBJECT`); the subsequent 1080p30 and 800×480 runs closed normally.
 
+## Obtainium
+
+Car includes the unmodified [Obtainium 1.7.6 ARM64 APK](https://github.com/ImranR98/Obtainium/releases/tag/v1.7.6) as a non-privileged app. `carplay/prepare.sh` downloads and verifies the APK and license into ignored `arm64/prebuilt/`. [Corresponding upstream source](https://github.com/ImranR98/Obtainium/tree/9f0bb2c82a4d91361f5c2f709a3f730cd9d39629) is GPLv3; provide the corresponding source when redistributing.
+
+The first owner boot seeds Obtainium's external `files/app_data` as its own UID. It tracks [Cromite](https://github.com/uazo/cromite) (ARM64 browser, **not** WebView) and [Droid-ify](https://github.com/Droid-ify/client) (release APK). Existing entries are not overwritten. Removing a source after setup is respected. Refresh Obtainium before choosing Install; Android may ask to allow installation from this source. Neither app is bundled or installed automatically, and the default browser does not change.
+
 ## Minimal Car profile
 
 This branch keeps Trebuchet QuickStep, Jelly and WebView (for browser playback), Gallery, CarLink and both app ABIs. It does not bundle YouTube or Google services. It removes the cellular apps, SecureElement, AudioFX, Eleven, camera extensions, work-profile provisioning and backup apps. Telecom stays for microphone/VoIP support, and CalendarProvider stays for Android's Do Not Disturb event rules.

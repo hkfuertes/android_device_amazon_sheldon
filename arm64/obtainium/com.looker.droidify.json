@@ -1,0 +1,10 @@
+{
+  "id": "com.looker.droidify",
+  "url": "https://github.com/Droid-ify/client",
+  "author": "Droid-ify",
+  "name": "Droid-ify",
+  "latestVersion": "0.7.9",
+  "apkUrls": "[[\"app-release.apk\",\"https://github.com/Droid-ify/client/releases/download/v0.7.9/app-release.apk\"]]",
+  "preferredApkIndex": 0,
+  "additionalSettings": "{\"includePrereleases\":false,\"apkFilterRegEx\":\"^app-release[.]apk$\",\"versionDetection\":true}"
+}

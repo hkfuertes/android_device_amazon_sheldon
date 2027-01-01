@@ -1,6 +1,6 @@
 java_library {
     name: "CarLinkDefaults",
-    srcs: ["CarLinkDefaults.java"],
+    srcs: ["CarLinkDefaults.java", "ObtainiumDefaults.java"],
     platform_apis: true,
     installable: true,
     dex_preopt: { enabled: false },

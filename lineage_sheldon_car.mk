@@ -19,7 +19,8 @@ $(call inherit-product, vendor/lineage/config/common_mini_tablet_wifionly.mk)
 PRODUCT_NAME := lineage_sheldon_car
 include device/amazon/sheldon/carplay/common.mk
 
-PRODUCT_PACKAGES += SheldonCarProvision CarLink SheldonMagisk
+PRODUCT_PACKAGES += SheldonCarProvision CarLink SheldonMagisk Obtainium
+PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*.json,$(LOCAL_PATH)/arm64/obtainium,$(TARGET_COPY_OUT_SYSTEM)/etc/obtainium)
 PRODUCT_COPY_FILES += $(LOCAL_PATH)/carplay/carlink/default-permissions.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/default-permissions/carlink.xml
 PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*.ko,$(LOCAL_PATH)/arm64/prebuilt/modules,$(TARGET_COPY_OUT_VENDOR)/lib/modules)
 PRODUCT_PACKAGE_OVERLAYS += $(LOCAL_PATH)/carplay/overlay

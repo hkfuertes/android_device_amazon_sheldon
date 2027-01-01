@@ -1,0 +1,10 @@
+{
+  "id": "org.cromite.cromite",
+  "url": "https://github.com/uazo/cromite",
+  "author": "uazo",
+  "name": "Cromite",
+  "latestVersion": "153.0.8010.37",
+  "apkUrls": "[[\"arm64_ChromePublic.apk\",\"https://github.com/uazo/cromite/releases/download/v153.0.8010.37-11507ac1061b5ea227806f5e84db5a57df6ccf6a/arm64_ChromePublic.apk\"]]",
+  "preferredApkIndex": 0,
+  "additionalSettings": "{\"includePrereleases\":false,\"apkFilterRegEx\":\"^arm64_ChromePublic[.]apk$\",\"versionDetection\":true,\"versionExtractionRegEx\":\"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+\"}"
+}

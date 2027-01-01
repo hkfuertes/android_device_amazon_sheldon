@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Check the Car target_files ZIP (not the block OTA). Requires aapt2 on PATH."""
+import hashlib
+import io
+import json
 import re
 import stat
 import subprocess
@@ -18,6 +21,26 @@ with zipfile.ZipFile(sys.argv[1]) as target:
                'BackupRestoreConfirmation SharedStorageBackup WallpaperBackup'.split())
     if keep - apps or omit & apps:
         sys.exit(f'Missing: {sorted(keep - apps)}; unexpected: {sorted(omit & apps)}')
+    apk = target.read('SYSTEM/app/Obtainium/Obtainium.apk')
+    if hashlib.sha256(apk).hexdigest() != '0e15ab30650e7b6ef9166e2b81cc09251009fb2430b8544c9d78fdd4819c9010':
+        sys.exit('Obtainium must match the signed ARM64 v1.7.6 release')
+    assert b'ObtainiumDefaults' in target.read('SYSTEM/etc/init/obtainium.rc')
+    with zipfile.ZipFile(io.BytesIO(target.read('SYSTEM/framework/CarLinkDefaults.jar'))) as jar:
+        dex = jar.read('classes.dex')
+        if not all(s in dex for s in (b'LObtainiumDefaults;', b'\x05mount\0', b'getServiceOrThrow', b'getUserGid')):
+            sys.exit('Missing Obtainium first-boot storage service or shared group fix')
+    for package, repo, asset in (
+            ('org.cromite.cromite', 'uazo/cromite', 'arm64_ChromePublic.apk'),
+            ('com.looker.droidify', 'Droid-ify/client', 'app-release.apk')):
+        record = json.loads(target.read(f'SYSTEM/etc/obtainium/{package}.json'))
+        assert record['id'] == package and record['url'] == 'https://github.com/' + repo
+        settings = json.loads(record['additionalSettings'])
+        pattern = re.compile(settings['apkFilterRegEx'])
+        assert not settings['includePrereleases'] and pattern.search(asset)
+        assert not any(pattern.search(name) for name in ('arm64_SystemWebView.apk', 'arm_ChromePublic.apk', 'app-debug.apk'))
+        (name, url), = json.loads(record['apkUrls'])
+        assert name == asset and url.startswith(record['url'] + '/releases/download/') and url.endswith('/' + asset)
+    print('OBTAINIUM_ARM64_AND_SOURCES_OK')
     for lib in ('lib', 'lib64'):
         gralloc = 'VENDOR/' + lib + '/hw/gralloc.'
         alias = target.getinfo(gralloc + 'rogue.so')

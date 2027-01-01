@@ -5,6 +5,8 @@
 // java -ea -cp "$tmp:$cp:$i/frameworks/base/framework-minus-apex/android_common/combined/framework-minus-apex.jar" CheckDefaults
 import android.content.SharedPreferences;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -23,7 +25,7 @@ class CheckDefaults {
                 });
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         var airplay = new HashMap<String, Object>();
         String channel = "wifi_p2p_preferred_channel";
         assert CarLinkDefaults.configureDirect(prefs(airplay));
@@ -57,5 +59,23 @@ class CheckDefaults {
             assert u.equals(Map.of("connection_method", mode, "call_audio_as_media", true)) && g.isEmpty();
         }
         System.out.println("CARLINK_PREFERENCES_OK");
+
+        var sources = Paths.get("device/amazon/sheldon/arm64/obtainium");
+        var dir = Files.createTempDirectory("obtainium");
+        var state = dir.resolve("no_backup");
+        var cromite = dir.resolve("org.cromite.cromite.json");
+        var droidify = dir.resolve("com.looker.droidify.json");
+        Files.writeString(droidify, "edited");
+        ObtainiumDefaults.seed(sources, dir, state);
+        assert Files.readString(cromite).contains("uazo/cromite");
+        assert Files.readString(droidify).equals("edited");
+        Files.delete(cromite);
+        ObtainiumDefaults.seed(sources, dir, state);
+        assert !Files.exists(cromite);
+        Files.delete(droidify);
+        Files.delete(state.resolve("sheldon-sources-v1"));
+        Files.delete(state);
+        Files.delete(dir);
+        System.out.println("OBTAINIUM_DEFAULTS_OK");
     }
 }

@@ -16,11 +16,11 @@ with zipfile.ZipFile(sys.argv[1]) as target:
     apps = {Path(p).stem for p in target.namelist() if p.endswith('.apk') and '/overlay/' not in p}
     keep = set('TrebuchetQuickStep SystemUI Settings CarLink CarPlaySettings Telecom CalendarProvider '
                'DocumentsUI Jelly webview Gallery2 InProcessTethering Bluetooth LatinIME'.split())
-    keep.update('AudioFX Eleven TeleService TelephonyProvider SimAppDialog MmsService '
-                'WAPPushManager SecureElement CameraExtensionsProxy ManagedProvisioning LocalTransport '
-                'BackupRestoreConfirmation SharedStorageBackup WallpaperBackup'.split())
-    if keep - apps:
-        sys.exit(f'Missing: {sorted(keep - apps)}')
+    omit = set('AudioFX MusicFX Music Eleven TeleService TelephonyProvider SimAppDialog MmsService '
+               'WAPPushManager SecureElement CameraExtensionsProxy ManagedProvisioning LocalTransport '
+               'BackupRestoreConfirmation SharedStorageBackup WallpaperBackup'.split())
+    if keep - apps or omit & apps:
+        sys.exit(f'Missing: {sorted(keep - apps)}; unexpected: {sorted(omit & apps)}')
     apk = target.read('SYSTEM/app/Obtainium/Obtainium.apk')
     if hashlib.sha256(apk).hexdigest() != '0e15ab30650e7b6ef9166e2b81cc09251009fb2430b8544c9d78fdd4819c9010':
         sys.exit('Obtainium must match the signed ARM64 v1.7.6 release')
@@ -50,12 +50,12 @@ with zipfile.ZipFile(sys.argv[1]) as target:
     assert target.read('VENDOR/firmware/rgx.sh.22.68.54.30') == target.read('VENDOR/firmware/rgx.sh')
     assert target.read('VENDOR/lib/android.hardware.drm@1.1.so')[:5] == b'\x7fELF\x01'
     features = ElementTree.fromstring(target.read('SYSTEM/etc/permissions/sheldon_car.xml'))
-    if features.find("unavailable-feature[@name='android.software.managed_users']") is not None:
-        sys.exit('Unexpected work profile exclusion')
+    if features.find("unavailable-feature[@name='android.software.managed_users']") is None:
+        sys.exit('Work profiles require ManagedProvisioning')
     with tempfile.TemporaryDirectory() as tmp:
         apk = Path(tmp) / 'car.apk'
         apk.write_bytes(target.read('VENDOR/overlay/FrameworksResOverlaySheldonCar.apk'))
         resources = subprocess.check_output(['aapt2', 'dump', 'resources', apk], text=True)
-        if re.search(r'integer/config_customizedMaxCachedProcesses\b', resources):
-            sys.exit('Unexpected Car cache limit override')
-print(f'CAR_FULL_OK: {len(apps)} non-overlay APK names')
+        if not re.search(r'integer/config_customizedMaxCachedProcesses\s+\(\) 12\b', resources):
+            sys.exit('Missing Car cache limit')
+print(f'CAR_MINIMAL_OK: {len(apps)} non-overlay APK names')

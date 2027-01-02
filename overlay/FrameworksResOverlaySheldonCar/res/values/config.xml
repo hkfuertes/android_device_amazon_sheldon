@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Bound the idle app cache on 1 GiB without Go's restrictions on overlays and PiP. -->
-    <integer name="config_customizedMaxCachedProcesses">12</integer>
-
-    <!-- Touch UI needs a navigation bar (no TV remote Home). -->
+    <!-- Phone/touch UI needs the 3-button navigation bar (no TV remote Home). -->
     <bool name="config_showNavigationBar">true</bool>
 
     <!-- No swipe screen on this mains-powered stick. A configured credential still wins. -->

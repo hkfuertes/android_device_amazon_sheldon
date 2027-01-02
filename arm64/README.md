@@ -20,11 +20,9 @@ Car includes the unmodified [Obtainium 1.7.6 ARM64 APK](https://github.com/Imran
 
 The first owner boot seeds Obtainium's external `files/app_data` as its own UID. It tracks [Cromite](https://github.com/uazo/cromite) (ARM64 browser, **not** WebView) and [Droid-ify](https://github.com/Droid-ify/client) (release APK). Existing entries are not overwritten. Removing a source after setup is respected. Refresh Obtainium before choosing Install; Android may ask to allow installation from this source. Neither app is bundled or installed automatically, and the default browser does not change.
 
-## Minimal Car profile
+## Full Car profile
 
-This branch keeps Trebuchet QuickStep, Jelly and WebView (for browser playback), Gallery, CarLink and both app ABIs. It does not bundle YouTube or Google services. It removes the cellular apps, SecureElement, AudioFX, Eleven, camera extensions, work-profile provisioning and backup apps. Telecom stays for microphone/VoIP support, and CalendarProvider stays for Android's Do Not Disturb event rules.
-
-The Car resource overlay lowers the default cached-process limit from 32 to 12, including empty processes. This is a ceiling, not a reservation or a RAM measurement. DeviceConfig can override it. The existing Go build optimizations and ZRAM remain; `ro.config.low_ram` stays off to preserve overlay permissions and picture-in-picture. Compare `dumpsys meminfo`, `dumpsys activity settings` and `/proc/meminfo` with the full build at the same idle and playback workloads. Check CarLink reconnection and switching back from the browser before drawing conclusions about latency.
+This is the ARM64 baseline for comparing the Minimal profile. It keeps the standard Car package set, including AudioFX, Eleven, cellular and backup components, and work-profile provisioning. It does not override the framework's default cached-process limit.
 
 ## Full Android build
 
@@ -47,7 +45,7 @@ done
 source build/envsetup.sh
 lunch lineage_sheldon_car-userdebug
 mka bacon -j8
-python3 "$device/arm64/check-minimal.py" "$ANDROID_PRODUCT_OUT"/obj/PACKAGING/target_files_intermediates/lineage_sheldon_car-target_files-*.zip
+python3 "$device/arm64/check-full.py" "$ANDROID_PRODUCT_OUT"/obj/PACKAGING/target_files_intermediates/lineage_sheldon_car-target_files-*.zip
 ```
 
 The `rogue` build uses TI 1.13@5776728, the pinned Sheldon Linux profile and Amazon's 4.4 MFG power, frequency and thermal code. It does not use mainline's direct register initialization. GPU active power management remains disabled for initial diagnostics. The 32-bit donor GPU client has a separate `libdprogue_mtk.so` dependency because MediaTek OMX needs the original `libdpframework.so` ABI. The matched firmware, shaders, EGL, GLES and gralloc are staged under ignored `arm64/prebuilt/`. CarLink 1.1.0 uses the original signed ARM64 APK with twelve matching JNI libraries under `lib/arm64`. CatPlay targets `aarch64-linux-android` API 33 and starts the primary 64-bit `app_process` with `/system/lib64/libcarplay_gpu.so`. Android media, DRM framework and CAS services run in 64-bit processes. The vendor OMX and audio services and the legacy DRM HAL remain 32-bit to load their proprietary plugins. This is a lab image; the existing Car userdebug ADB settings are not suitable for an untrusted network.

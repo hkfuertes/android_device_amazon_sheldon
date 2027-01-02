@@ -26,40 +26,26 @@ prebuilt_etc {
     filename: "audio_policy_configuration.xml",
 }
 
-// Only Car installs this Provision variant. Keep Telecom for the microphone
-// and VoIP, but not the persistent cellular, secure element or EQ processes.
+// Limit the exclusions to the car product. Keep the standard Wi-Fi profile's
+// telephony stack and providers, even when removing their user-facing apps.
 override_android_app {
     name: "SheldonCarProvision",
     base: "Provision",
     overrides: [
         "LineageSetupWizard",
         "Backgrounds",
-        "BackupRestoreConfirmation",
         "BasicDreams",
         "BuiltInPrintService",
-        "CameraExtensionsProxy",
         "Contacts",
         "EasterEgg",
         "EmergencyInfo",
         "ExactCalculator",
         "LiveWallpapersPicker",
-        "LocalTransport",
-        "ManagedProvisioning",
-        "MmsService",
-        "Music",
-        "MusicFX",
         "NfcNci",
         "PhotoTable",
         "PrintRecommendationService",
         "PrintSpooler",
         "QuickAccessWallet",
-        "SecureElement",
-        "SharedStorageBackup",
-        "SimAppDialog",
-        "TeleService",
-        "TelephonyProvider",
         "Updater",
-        "WAPPushManager",
-        "WallpaperBackup",
     ],
 }
